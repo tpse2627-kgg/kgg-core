@@ -24,7 +24,7 @@ All four return the **effective** changeset from `GraphStore.apply()`, and that 
 - **Updating a triple to itself** returns an empty changeset (the model forbids a triple in both `added` and `removed`).
 - **A changeset id can be applied only once.** `apply` raises `ValueError` before touching the store if the id is already in the history, so a retried changeset can't change the graph and then fail to be stored (kgg-django rejects duplicate ids too).
 - **`history` is a read-only tuple**, oldest first. Order is the order of `apply`, not the timestamps, which can tie.
-- **The history lives in memory**, and `KnowledgeGraph(store, history=...)` continues a history loaded from storage. kgg-django saves each returned changeset in the database (#3) and passes the stored ones back in on start. We add no history interface until Track B needs more than that.
+- **The history lives in memory**, and `KnowledgeGraph(store, history=...)` continues a history loaded from storage. kgg-django saves each returned changeset that is not empty in the database (#3) and passes the stored ones back in on start. We add no history interface until Track B needs more than that.
 
 ## Consequences
 
