@@ -53,6 +53,12 @@ def test_add_accepts_any_iterable():
     assert ALICE_KNOWS_BOB in graph.store
 
 
+def test_add_of_nothing_is_not_recorded():
+    graph = make_graph()
+    assert graph.add([], author="alice").is_empty
+    assert graph.history == ()
+
+
 # --- delete -----------------------------------------------------------------
 
 
@@ -132,6 +138,12 @@ def test_update_to_a_triple_that_already_exists_only_removes_the_old_one():
     assert set(graph.store.triples()) == {ALICE_KNOWS_CAROL}
 
 
+def test_update_of_a_missing_triple_to_itself_still_raises():
+    graph = make_graph()
+    with pytest.raises(KeyError):
+        graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_BOB, author="alice")
+
+
 # --- apply ------------------------------------------------------------------
 
 
@@ -159,6 +171,27 @@ def test_apply_of_an_empty_changeset_is_not_recorded():
 
     assert cs.is_empty
     assert graph.history == ()
+
+
+def test_applying_the_same_changeset_twice_raises_and_changes_nothing():
+    graph = make_graph()
+    cs = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
+    graph.apply(cs)
+    graph.delete([ALICE_KNOWS_BOB], author="alice")
+
+    with pytest.raises(ValueError):
+        graph.apply(cs)
+    assert len(graph.store) == 0
+    assert len(graph.history) == 2
+
+
+def test_applying_a_changeset_from_the_stored_history_raises():
+    earlier = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
+    graph = KnowledgeGraph(InMemoryGraphStore(), history=[earlier])
+
+    with pytest.raises(ValueError):
+        graph.apply(earlier)
+    assert len(graph.store) == 0
 
 
 # --- history ----------------------------------------------------------------
@@ -221,21 +254,6 @@ def test_non_triples_raise_and_change_nothing():
     assert graph.history == ()
 
 
-# --- found while implementing -----------------------------------------------
-
-
-def test_add_of_nothing_is_not_recorded():
-    graph = make_graph()
-    assert graph.add([], author="alice").is_empty
-    assert graph.history == ()
-
-
-def test_update_of_a_missing_triple_to_itself_still_raises():
-    graph = make_graph()
-    with pytest.raises(KeyError):
-        graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_BOB, author="alice")
-
-
 def test_update_to_a_non_triple_raises_and_changes_nothing():
     graph = make_graph(ALICE_KNOWS_BOB)
     with pytest.raises(TypeError):
@@ -249,27 +267,3 @@ def test_update_from_a_non_triple_raises_type_error():
     graph = make_graph(ALICE_KNOWS_BOB)
     with pytest.raises(TypeError):
         graph.update(("s", "p", "o"), ALICE_KNOWS_CAROL, author="alice")
-
-
-# --- found in review --------------------------------------------------------
-
-
-def test_applying_the_same_changeset_twice_raises_and_changes_nothing():
-    graph = make_graph()
-    cs = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
-    graph.apply(cs)
-    graph.delete([ALICE_KNOWS_BOB], author="alice")
-
-    with pytest.raises(ValueError):
-        graph.apply(cs)
-    assert len(graph.store) == 0
-    assert len(graph.history) == 2
-
-
-def test_applying_a_changeset_from_the_stored_history_raises():
-    earlier = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
-    graph = KnowledgeGraph(InMemoryGraphStore(), history=[earlier])
-
-    with pytest.raises(ValueError):
-        graph.apply(earlier)
-    assert len(graph.store) == 0
