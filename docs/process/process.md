@@ -23,7 +23,7 @@ Two-week iterations, tracked with the **Iteration** field in the [GitHub Project
 - Branching: git-flow, see the [README](../../README.md#branching). Feature branches `feature/<issue>-<name>` from `develop`.
 - Commit messages: Karma / semantic convention, see the [README](../../README.md#commit-messages).
 - No direct pushes to `main` or `develop`; everything goes through a pull request into `develop`.
-- Every pull request is reviewed by someone who didn't write it; reviewers rotate.
+- Every pull request is reviewed by someone who didn't write it; see [Code reviews](#code-reviews).
 - Merge when the reviewer approved, all conversations are resolved and the checks are green.
 
 ## Code reviews
@@ -42,7 +42,7 @@ Every pull request is reviewed against the [code review checklist](code-review-c
 **Timing**
 
 - A review is requested as soon as the pull request is ready and completed within **two working days**.
-- Work intended for the AG meeting is submitted for review no later than **two days before the meeting**, so that it can be merged in time for the demo.
+- Work intended for the AG meeting is submitted for review no later than **four working days before the meeting**. This leaves two working days for the review and two for changes, so that it can be merged in time for the demo.
 
 ## Definition of Done
 
