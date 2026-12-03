@@ -97,6 +97,13 @@ def test_delete_accepts_a_live_query_on_the_same_store():
     assert set(graph.store.triples()) == {BOB_KNOWS_CAROL}
 
 
+def test_delete_of_nothing_is_not_recorded():
+    graph = make_graph(ALICE_KNOWS_BOB)
+    assert graph.delete([], author="alice").is_empty
+    assert graph.history == ()
+    assert ALICE_KNOWS_BOB in graph.store
+
+
 # --- update -----------------------------------------------------------------
 
 

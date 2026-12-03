@@ -176,6 +176,28 @@ class GraphStoreContract:
         self.assertMatches(store, set(), object=Literal("Alice"))
         self.assertMatches(store, set(), object=Literal("Alice", lang="de"))
 
+    def test_xsd_string_pattern_matches_plain_literal(self):
+        # RDF 1.1 treats "x"^^xsd:string and "x" as the same value. Triple
+        # normalises xsd:string, so a query with either form must find it.
+        store = self.make_store()
+        xsd_string = URIRef(_XSD + "string")
+        bob_name = Triple(BOB, NAME, Literal("Bob", datatype=xsd_string))
+        store.add([bob_name])
+        self.assertIn(Triple(BOB, NAME, Literal("Bob")), store)
+        self.assertMatches(store, {bob_name}, object=Literal("Bob"))
+        self.assertMatches(store, {bob_name}, object=Literal("Bob", datatype=xsd_string))
+
+    def test_pattern_iris_must_be_valid(self):
+        store = self.filled_store()
+        for pattern in (
+            {"subject": URIRef("not an iri")},
+            {"predicate": URIRef("not an iri")},
+            {"object": URIRef("not an iri")},
+            {"object": Literal("x", datatype=URIRef("not an iri"))},
+        ):
+            with self.subTest(**pattern), self.assertRaises(ValueError):
+                list(store.triples(**pattern))
+
     def test_literals_round_trip(self):
         # rdflib normalises "042"^^xsd:integer to "42" and compares language
         # tags case-insensitively; a store must not break that, or a triple
@@ -242,5 +264,6 @@ class GraphStoreContract:
         store = self.filled_store()
         nothing = store.apply(Changeset.create(added=[ALICE_KNOWS_BOB], author="test"))
         self.assertTrue(nothing.is_empty)
-        self.assertTrue(store.apply(Changeset.create(author="test")).is_empty)
+        empty = Changeset.create(author="test", source="unit test")
+        self.assertEqual(store.apply(empty), empty)
         self.assertEqual(set(store.triples()), ALL)
