@@ -14,9 +14,9 @@ import dataclasses
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator
 
-from rdflib import XSD, Literal, URIRef
+from rdflib import URIRef
 
-from kgg_core.model import Changeset, Object, Triple
+from kgg_core.model import Changeset, Object, Triple, _check_iri, _check_object
 
 __all__ = ["GraphStore", "InMemoryGraphStore", "as_triples", "check_pattern"]
 
@@ -39,19 +39,16 @@ def check_pattern(
 ) -> tuple[URIRef | None, URIRef | None, Object | None]:
     """Check the pattern terms of :meth:`GraphStore.triples` and return them.
 
-    Each term must be ``None`` or an rdflib term: a ``URIRef`` for the subject
-    and predicate, a ``URIRef`` or ``Literal`` for the object. A plain ``str``
-    raises :class:`TypeError` instead of silently matching nothing. An
-    ``xsd:string`` literal is turned into a plain literal, as in
-    :class:`~kgg_core.model.Triple`.
+    Each term is ``None`` or is checked as in :class:`~kgg_core.model.Triple`:
+    a plain ``str`` raises :class:`TypeError` and an invalid IRI or language
+    tag raises :class:`ValueError`, instead of silently matching nothing. An
+    ``xsd:string`` literal is turned into a plain literal.
     """
     for term, position in ((subject, "subject"), (predicate, "predicate")):
-        if term is not None and not isinstance(term, URIRef):
-            raise TypeError(f"{position} must be a URIRef or None, got {type(term).__name__}")
-    if object is not None and not isinstance(object, URIRef | Literal):
-        raise TypeError(f"object must be a URIRef, Literal or None, got {type(object).__name__}")
-    if isinstance(object, Literal) and object.datatype == XSD.string:
-        object = Literal(str(object))
+        if term is not None:
+            _check_iri(term, position)
+    if object is not None:
+        object = _check_object(object)
     return subject, predicate, object  # type: ignore[return-value]
 
 
@@ -67,8 +64,9 @@ class GraphStore(ABC):
     - accept any iterable of :class:`~kgg_core.model.Triple` in ``add`` and
       ``remove``, including an iterator over the same store, and raise
       :class:`TypeError` for anything that is not a ``Triple``;
-    - raise :class:`TypeError` in :meth:`triples` for pattern terms that are
-      not rdflib terms (use :func:`check_pattern`);
+    - check the pattern terms of :meth:`triples` with :func:`check_pattern`:
+      :class:`TypeError` for terms that are not rdflib terms,
+      :class:`ValueError` for invalid IRIs and language tags;
     - make the result of :meth:`triples` behave like a snapshot, so callers
       can write to the store while they iterate over it;
     - compare triples by RDF term equality, as :class:`Triple` does.

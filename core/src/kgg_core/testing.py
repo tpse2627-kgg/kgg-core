@@ -136,6 +136,15 @@ class GraphStoreContract:
         with self.assertRaises(TypeError):
             list(store.triples(object="Alice"))
 
+    def test_pattern_terms_must_be_valid(self):
+        store = self.filled_store()
+        with self.assertRaises(ValueError):
+            list(store.triples(subject=URIRef("http://example.org/%zz")))
+        with self.assertRaises(ValueError):
+            list(store.triples(predicate=URIRef("not an iri")))
+        with self.assertRaises(ValueError):
+            list(store.triples(object=Literal("Alice", lang="en-a")))
+
     def test_empty_store_is_truthy(self):
         self.assertTrue(self.make_store())
 

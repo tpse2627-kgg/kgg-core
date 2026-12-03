@@ -182,6 +182,32 @@ def test_literal_datatype_iri_is_checked():
         Triple(ALICE, NAME, Literal("x", datatype="foo bar"))
 
 
+@pytest.mark.parametrize("tag", ["a", "abcdefghij", "en-a"])
+def test_invalid_language_tags_are_rejected(tag):
+    with pytest.raises(ValueError, match="not a valid literal"):
+        Triple(ALICE, NAME, Literal("Alice", lang=tag))
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        Literal("a\ud800"),
+        Literal("a\ud800", lang="en"),
+        Literal("a\ud800", datatype=XSD_INTEGER),
+        Literal("a\ud800", datatype=XSD_STRING),
+    ],
+)
+def test_text_pyoxigraph_cannot_encode_is_rejected(literal):
+    # A lone surrogate, e.g. from json.loads('"\\ud800"') on LLM output.
+    with pytest.raises(ValueError, match="not a valid literal"):
+        Triple(ALICE, NAME, literal)
+
+
+def test_valid_language_tags_are_accepted():
+    Triple(ALICE, NAME, Literal("Alice", lang="de-DE"))
+    Triple(ALICE, NAME, Literal("Alice", lang="zh-Hant-TW"))
+
+
 def test_xsd_string_literal_equals_plain_literal():
     typed = Triple(ALICE, NAME, Literal("Alice", datatype=URIRef(XSD_STRING)))
     assert typed == Triple(ALICE, NAME, Literal("Alice"))
