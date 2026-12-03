@@ -19,12 +19,12 @@ Every write to the graph must go through a changeset, so the history, and later 
 
 All four return the **effective** changeset from `GraphStore.apply()`, and that is what goes into `history`.
 
-- **Empty effective changesets are not recorded.** They change nothing, so they would only be noise in the history and in LDES. They are still returned, so the API can answer "nothing changed".
-- **Updating a missing triple raises `KeyError`** and changes nothing. Without that, `update` would silently turn into an add, and a `PATCH` on a triple that doesn't exist would succeed. The API maps it to 404.
+- **Empty effective changesets are not recorded in `history`.** They change nothing, so they would only be noise in the history and in LDES. They are still returned, so the API can answer "nothing changed", and their id is remembered (see below).
+- **Updating a missing triple raises `TripleNotFoundError`**, a `KeyError`, and changes nothing. Without that, `update` would silently turn into an add, and a `PATCH` on a triple that doesn't exist would succeed. The API maps it to 404. This also holds when the missing triple is "updated" to itself.
 - **Updating a triple to itself** returns an empty changeset (the model forbids a triple in both `added` and `removed`).
-- **A changeset id can be applied only once.** `apply` raises `ValueError` before touching the store if the id is already in the history, so a retried changeset can't change the graph and then fail to be stored (kgg-django rejects duplicate ids too).
+- **A changeset id can be applied only once,** even if it changed nothing. `apply` raises `ValueError` before touching the store if the id was applied before. Otherwise a changeset that was a no-op once (adding a triple that was there) could change the graph when retried later (after the triple was deleted). kgg-django rejects duplicate ids too.
 - **`history` is a read-only tuple**, oldest first. Order is the order of `apply`, not the timestamps, which can tie.
-- **The history lives in memory**, and `KnowledgeGraph(store, history=...)` continues a history loaded from storage. kgg-django saves each returned changeset that is not empty in the database (#3) and passes the stored ones back in on start. We add no history interface until Track B needs more than that.
+- **The history lives in memory**, and `KnowledgeGraph(store, history=...)` continues a history loaded from storage. kgg-django saves every returned changeset in the database (#3), empty ones included so their ids survive a restart, and passes all stored ones back in on start. `KnowledgeGraph` keeps the empty ones out of `history` and raises `ValueError` if an id appears twice. We add no history interface until Track B needs more than that.
 
 ## Consequences
 
