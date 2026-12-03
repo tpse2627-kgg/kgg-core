@@ -187,13 +187,15 @@ class GraphStoreContract:
         self.assertMatches(store, {bob_name}, object=Literal("Bob"))
         self.assertMatches(store, {bob_name}, object=Literal("Bob", datatype=xsd_string))
 
-    def test_pattern_iris_must_be_valid(self):
+    def test_pattern_terms_must_be_valid(self):
         store = self.filled_store()
         for pattern in (
             {"subject": URIRef("not an iri")},
             {"predicate": URIRef("not an iri")},
             {"object": URIRef("not an iri")},
             {"object": Literal("x", datatype=URIRef("not an iri"))},
+            {"subject": URIRef("http://example.org/%zz")},
+            {"object": Literal("Alice", lang="en-a")},
         ):
             with self.subTest(**pattern), self.assertRaises(ValueError):
                 list(store.triples(**pattern))

@@ -10,12 +10,12 @@ See ``docs/decisions/0001-triple-and-changeset-model.md`` for the reasoning.
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import pyoxigraph as ox
 from rdflib import XSD, Literal, URIRef
 
 __all__ = ["Changeset", "Object", "Triple"]
@@ -23,19 +23,40 @@ __all__ = ["Changeset", "Object", "Triple"]
 Object = URIRef | Literal
 """The terms allowed in the object position of a triple."""
 
-# An absolute IRI starts with a scheme (RFC 3986, section 3.1) ...
-_IRI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
-# ... and contains none of the characters RFC 3987 excludes. rdflib accepts
-# them with a warning, but pyoxigraph rejects them, so we reject them up front.
-# shortcut: not a full IRI parser (e.g. "http://[bad" passes), add one if bad IRIs reach a store.
-_IRI_FORBIDDEN = re.compile(r'[\x00-\x20\x7f-\x9f<>"{}|^`\\]')
+# rdflib accepts invalid IRIs and language tags with at most a warning, but
+# pyoxigraph rejects them. Checking with pyoxigraph itself means every store
+# accepts exactly what the pyoxigraph store can hold.
 
 
 def _check_iri(term: object, position: str) -> None:
     if not isinstance(term, URIRef):
         raise TypeError(f"{position} must be a URIRef, got {type(term).__name__}: {term!r}")
-    if not _IRI_SCHEME.match(term) or _IRI_FORBIDDEN.search(term):
-        raise ValueError(f"{position} is not a valid absolute IRI: {str(term)!r}")
+    try:
+        ox.NamedNode(str(term))
+    except ValueError as error:
+        message = f"{position} is not a valid absolute IRI: {str(term)!r} ({error})"
+        raise ValueError(message) from None
+
+
+def _check_object(term: object) -> Object:
+    """Check an object term and return it, with ``xsd:string`` made a plain literal."""
+    if isinstance(term, URIRef):
+        _check_iri(term, "object")
+        return term
+    if not isinstance(term, Literal):
+        kind = type(term).__name__
+        raise TypeError(f"object must be a URIRef or Literal, got {kind}: {term!r}")
+    if term.datatype == XSD.string:
+        term = Literal(str(term))
+    if term.datatype is not None:
+        _check_iri(term.datatype, "object datatype")
+    try:
+        # Catches invalid language tags and text pyoxigraph cannot encode,
+        # e.g. a lone surrogate from json.loads('"\ud800"').
+        ox.Literal(str(term), language=term.language)
+    except ValueError as error:
+        raise ValueError(f"object is not a valid literal: {term!r} ({error})") from None
+    return term
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +80,7 @@ class Triple:
     Raises:
         TypeError: if a term has the wrong type.
         ValueError: if an IRI, including a literal's datatype, is not a valid
-            absolute IRI.
+            absolute IRI, or a language tag is not valid BCP 47.
     """
 
     subject: URIRef
@@ -69,16 +90,7 @@ class Triple:
     def __post_init__(self) -> None:
         _check_iri(self.subject, "subject")
         _check_iri(self.predicate, "predicate")
-        if isinstance(self.object, URIRef):
-            _check_iri(self.object, "object")
-        elif isinstance(self.object, Literal):
-            if self.object.datatype == XSD.string:
-                object.__setattr__(self, "object", Literal(str(self.object)))
-            elif self.object.datatype is not None:
-                _check_iri(self.object.datatype, "object datatype")
-        else:
-            kind = type(self.object).__name__
-            raise TypeError(f"object must be a URIRef or Literal, got {kind}: {self.object!r}")
+        object.__setattr__(self, "object", _check_object(self.object))
 
     @classmethod
     def from_tuple(cls, terms: tuple[object, object, object]) -> Triple:
