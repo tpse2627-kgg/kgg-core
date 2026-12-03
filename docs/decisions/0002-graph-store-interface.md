@@ -20,7 +20,7 @@ kgg-core needs to store triples without knowing where they live. Tests need a fa
 
 - **Adding a duplicate or removing a missing triple is not an error.** It just changes nothing. That keeps writes idempotent.
 - **`apply` is a concrete method on the base class.** It removes, then adds, and returns a copy of the changeset that holds only the triples that really changed, with the same id, author, timestamp and source. #19 records that effective changeset in the history, so the history and LDES show what really happened. A store with transactions (pyoxigraph) should override `apply` to make it atomic. Because it is in the interface from the start, adding atomicity later doesn't change any callers.
-- **Writing while reading is allowed.** `store.remove(store.triples(subject=s))` must work, so `add`/`remove` read their input first and `triples()` may return a snapshot.
+- **Writing while reading is allowed.** `store.remove(store.triples(subject=s))` must work, so `add`/`remove` read their input first and the result of `triples()` must behave like a snapshot. Pattern terms that are not rdflib terms raise `TypeError` (`check_pattern()`), so a plain string from a URL never silently matches nothing.
 - **The pattern query maps one to one onto pyoxigraph's `quads_for_pattern`**, using the default graph.
 - **An ABC rather than a `Protocol`**, because a store that misses a method fails when it is created, not later at a call site, and `apply` can be shared.
 
