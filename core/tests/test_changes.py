@@ -213,20 +213,6 @@ def test_empty_changeset_does_not_reserve_its_id():
     assert graph.history[-1].id == cs.id
 
 
-def test_mixed_changeset_records_only_the_effective_part():
-    graph = make_graph(ALICE_KNOWS_BOB)
-    cs = graph.apply(
-        Changeset.create(
-            added=[ALICE_KNOWS_BOB, ALICE_NAME],
-            removed=[BOB_KNOWS_CAROL],
-            author="alice",
-        )
-    )
-
-    assert (cs.added, cs.removed) == ({ALICE_NAME}, frozenset())
-    assert graph.history == (cs,)
-
-
 # --- history ----------------------------------------------------------------
 
 

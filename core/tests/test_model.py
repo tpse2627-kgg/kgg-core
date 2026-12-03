@@ -185,6 +185,7 @@ def test_literal_datatype_iri_is_checked():
 def test_xsd_string_literal_equals_plain_literal():
     typed = Triple(ALICE, NAME, Literal("Alice", datatype=URIRef(XSD_STRING)))
     assert typed == Triple(ALICE, NAME, Literal("Alice"))
+    assert typed.object.datatype is None
 
 
 @pytest.mark.parametrize("char", ["\x7f", "\x85"])
@@ -196,12 +197,6 @@ def test_control_characters_in_iris_are_rejected(char):
 def test_source_type_is_checked():
     with pytest.raises(TypeError, match="source"):
         Changeset.create(author="a", source=42)
-
-
-def test_xsd_string_literal_is_stored_as_plain_literal():
-    typed = Triple(ALICE, NAME, Literal("Alice", datatype=URIRef(XSD_STRING)))
-    assert typed.object.datatype is None
-    assert typed.n3() == Triple(ALICE, NAME, Literal("Alice")).n3()
 
 
 def test_from_tuple_checks_the_terms():

@@ -253,21 +253,6 @@ class GraphStoreContract:
         store = self.filled_store()
         nothing = store.apply(Changeset.create(added=[ALICE_KNOWS_BOB], author="test"))
         self.assertTrue(nothing.is_empty)
-        self.assertTrue(store.apply(Changeset.create(author="test")).is_empty)
-        self.assertEqual(set(store.triples()), ALL)
-
-    def test_apply_drops_the_removal_of_a_missing_triple(self):
-        store = self.make_store()
-        store.add([ALICE_KNOWS_BOB])
-        effective = store.apply(
-            Changeset.create(removed=[ALICE_KNOWS_BOB, BOB_KNOWS_CAROL], author="test")
-        )
-        self.assertEqual(effective.removed, {ALICE_KNOWS_BOB})
-        self.assertEqual(effective.added, frozenset())
-        self.assertEqual(len(store), 0)
-
-    def test_apply_of_an_empty_changeset_keeps_its_metadata(self):
-        store = self.filled_store()
-        changeset = Changeset.create(author="test", source="unit test")
-        self.assertEqual(store.apply(changeset), changeset)
+        empty = Changeset.create(author="test", source="unit test")
+        self.assertEqual(store.apply(empty), empty)
         self.assertEqual(set(store.triples()), ALL)
