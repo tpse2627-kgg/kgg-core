@@ -16,7 +16,7 @@ from collections.abc import Iterable, Iterator
 
 from rdflib import XSD, Literal, URIRef
 
-from kgg_core.model import Changeset, Object, Triple
+from kgg_core.model import Changeset, Object, Triple, _check_iri
 
 __all__ = ["GraphStore", "InMemoryGraphStore", "as_triples", "check_pattern"]
 
@@ -41,15 +41,22 @@ def check_pattern(
 
     Each term must be ``None`` or an rdflib term: a ``URIRef`` for the subject
     and predicate, a ``URIRef`` or ``Literal`` for the object. A plain ``str``
-    raises :class:`TypeError` instead of silently matching nothing. An
-    ``xsd:string`` literal is turned into a plain literal, as in
-    :class:`~kgg_core.model.Triple`.
+    raises :class:`TypeError` instead of silently matching nothing. An IRI
+    that :class:`~kgg_core.model.Triple` would reject, also as a literal's
+    datatype, raises :class:`ValueError`. An ``xsd:string`` literal is turned
+    into a plain literal, as in :class:`~kgg_core.model.Triple`.
     """
     for term, position in ((subject, "subject"), (predicate, "predicate")):
         if term is not None and not isinstance(term, URIRef):
             raise TypeError(f"{position} must be a URIRef or None, got {type(term).__name__}")
+        if term is not None:
+            _check_iri(term, position)
     if object is not None and not isinstance(object, URIRef | Literal):
         raise TypeError(f"object must be a URIRef, Literal or None, got {type(object).__name__}")
+    if isinstance(object, URIRef):
+        _check_iri(object, "object")
+    elif isinstance(object, Literal) and object.datatype not in (None, XSD.string):
+        _check_iri(object.datatype, "object datatype")
     if isinstance(object, Literal) and object.datatype == XSD.string:
         object = Literal(str(object))
     return subject, predicate, object  # type: ignore[return-value]
