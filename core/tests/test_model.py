@@ -211,6 +211,7 @@ def test_valid_language_tags_are_accepted():
 def test_xsd_string_literal_equals_plain_literal():
     typed = Triple(ALICE, NAME, Literal("Alice", datatype=URIRef(XSD_STRING)))
     assert typed == Triple(ALICE, NAME, Literal("Alice"))
+    assert typed.object.datatype is None
 
 
 @pytest.mark.parametrize("char", ["\x7f", "\x85"])
@@ -222,3 +223,13 @@ def test_control_characters_in_iris_are_rejected(char):
 def test_source_type_is_checked():
     with pytest.raises(TypeError, match="source"):
         Changeset.create(author="a", source=42)
+
+
+def test_from_tuple_checks_the_terms():
+    with pytest.raises(TypeError, match="subject"):
+        Triple.from_tuple(("http://example.org/a", NAME, ALICE))
+
+
+def test_changeset_with_only_removals_is_not_empty():
+    cs = Changeset.create(removed=[Triple(ALICE, NAME, Literal("Alice"))], author="a")
+    assert not cs.is_empty
