@@ -1,3 +1,5 @@
+import copy
+import pickle
 import uuid
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
@@ -10,6 +12,7 @@ from kgg_core import Changeset, Triple
 EX = "http://example.org/"
 XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 XSD_INTEGER = URIRef("http://www.w3.org/2001/XMLSchema#integer")
+XSD_DECIMAL = URIRef("http://www.w3.org/2001/XMLSchema#decimal")
 ALICE = URIRef(EX + "alice")
 BOB = URIRef(EX + "bob")
 KNOWS = URIRef(EX + "knows")
@@ -206,6 +209,49 @@ def test_text_pyoxigraph_cannot_encode_is_rejected(literal):
 def test_valid_language_tags_are_accepted():
     Triple(ALICE, NAME, Literal("Alice", lang="de-DE"))
     Triple(ALICE, NAME, Literal("Alice", lang="zh-Hant-TW"))
+
+
+@pytest.mark.parametrize(
+    ("lexical", "datatype", "canonical"),
+    [
+        ("1.50", "decimal", "1.5"),
+        ("1.0", "decimal", "1"),
+        ("1e1", "float", "10"),
+        ("10", "double", "10"),
+        ("2026-01-01T00:00:00+00:00", "dateTime", "2026-01-01T00:00:00Z"),
+        ("PT60M", "duration", "PT1H"),
+        ("042", "integer", "42"),
+        ("abc", "integer", "abc"),
+    ],
+)
+def test_typed_literals_get_the_canonical_form_of_pyoxigraph(lexical, datatype, canonical):
+    xsd = URIRef("http://www.w3.org/2001/XMLSchema#" + datatype)
+    triple = Triple(ALICE, NAME, Literal(lexical, datatype=xsd))
+    assert str(triple.object) == canonical
+    assert triple.object.datatype == xsd
+
+
+def test_language_tags_get_the_lowercase_form_of_pyoxigraph():
+    triple = Triple(ALICE, NAME, Literal("Alice", lang="en-US"))
+    assert triple.object.language == "en-us"
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        Literal(10.0),
+        Literal(datetime(2026, 1, 1, tzinfo=UTC)),
+        Literal("1.50", datatype=XSD_DECIMAL),
+    ],
+)
+def test_copies_and_pickles_of_a_triple_are_equal(literal):
+    # rdflib's own pickling drops normalize=False, so "10"^^xsd:double came
+    # back as "10.0" and a copied changeset no longer matched the store.
+    triple = Triple(ALICE, NAME, literal)
+    for copied in (copy.deepcopy(triple), pickle.loads(pickle.dumps(triple))):
+        assert copied == triple
+        assert hash(copied) == hash(triple)
+        assert str(copied.object) == str(triple.object)
 
 
 def test_xsd_string_literal_equals_plain_literal():
