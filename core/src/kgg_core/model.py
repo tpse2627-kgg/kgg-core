@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from rdflib import Literal, URIRef
+from rdflib import XSD, Literal, URIRef
 
 __all__ = ["Changeset", "Object", "Triple"]
 
@@ -28,7 +28,7 @@ _IRI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 # ... and contains none of the characters RFC 3987 excludes. rdflib accepts
 # them with a warning, but pyoxigraph rejects them, so we reject them up front.
 # shortcut: not a full IRI parser (e.g. "http://[bad" passes), add one if bad IRIs reach a store.
-_IRI_FORBIDDEN = re.compile(r'[\x00-\x20<>"{}|^`\\]')
+_IRI_FORBIDDEN = re.compile(r'[\x00-\x20\x7f-\x9f<>"{}|^`\\]')
 
 
 def _check_iri(term: object, position: str) -> None:
@@ -52,9 +52,14 @@ class Triple:
     dictionary keys. Two triples are equal when their terms are equal under
     RDF term equality (a literal's datatype and language tag count).
 
+    A literal typed ``xsd:string`` is stored as a plain literal, since RDF 1.1
+    treats ``"x"^^xsd:string`` and ``"x"`` as the same value but rdflib does
+    not. This keeps the in-memory store and pyoxigraph consistent.
+
     Raises:
         TypeError: if a term has the wrong type.
-        ValueError: if an IRI is not a valid absolute IRI.
+        ValueError: if an IRI, including a literal's datatype, is not a valid
+            absolute IRI.
     """
 
     subject: URIRef
@@ -66,7 +71,12 @@ class Triple:
         _check_iri(self.predicate, "predicate")
         if isinstance(self.object, URIRef):
             _check_iri(self.object, "object")
-        elif not isinstance(self.object, Literal):
+        elif isinstance(self.object, Literal):
+            if self.object.datatype == XSD.string:
+                object.__setattr__(self, "object", Literal(str(self.object)))
+            elif self.object.datatype is not None:
+                _check_iri(self.object.datatype, "object datatype")
+        else:
             kind = type(self.object).__name__
             raise TypeError(f"object must be a URIRef or Literal, got {kind}: {self.object!r}")
 
@@ -108,8 +118,8 @@ class Changeset:
 
     Raises:
         TypeError: if ``added`` or ``removed`` contains something other than
-            a :class:`Triple`, or ``id``, ``author`` or ``timestamp`` has the
-            wrong type.
+            a :class:`Triple`, or ``id``, ``author``, ``timestamp`` or
+            ``source`` has the wrong type.
         ValueError: if a triple is both added and removed, ``author`` is
             empty, or ``timestamp`` has no timezone.
     """
@@ -139,6 +149,8 @@ class Changeset:
             raise TypeError(f"id must be a UUID, got {type(self.id).__name__}")
         if not isinstance(self.author, str):
             raise TypeError(f"author must be a str, got {type(self.author).__name__}")
+        if self.source is not None and not isinstance(self.source, str):
+            raise TypeError(f"source must be a str or None, got {type(self.source).__name__}")
         if not self.author.strip():
             raise ValueError("author must not be empty")
         if not isinstance(self.timestamp, datetime):
