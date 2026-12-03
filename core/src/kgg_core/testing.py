@@ -176,6 +176,17 @@ class GraphStoreContract:
         self.assertMatches(store, set(), object=Literal("Alice"))
         self.assertMatches(store, set(), object=Literal("Alice", lang="de"))
 
+    def test_xsd_string_pattern_matches_plain_literal(self):
+        # RDF 1.1 treats "x"^^xsd:string and "x" as the same value, so a query
+        # with either form must find a triple stored with either form.
+        store = self.make_store()
+        xsd_string = URIRef(_XSD + "string")
+        typed = Triple(BOB, NAME, Literal("Bob", datatype=xsd_string))
+        store.add([typed])
+        self.assertIn(Triple(BOB, NAME, Literal("Bob")), store)
+        self.assertMatches(store, {typed}, object=Literal("Bob"))
+        self.assertMatches(store, {typed}, object=Literal("Bob", datatype=xsd_string))
+
     def test_literals_round_trip(self):
         # rdflib normalises "042"^^xsd:integer to "42" and compares language
         # tags case-insensitively; a store must not break that, or a triple
@@ -243,4 +254,20 @@ class GraphStoreContract:
         nothing = store.apply(Changeset.create(added=[ALICE_KNOWS_BOB], author="test"))
         self.assertTrue(nothing.is_empty)
         self.assertTrue(store.apply(Changeset.create(author="test")).is_empty)
+        self.assertEqual(set(store.triples()), ALL)
+
+    def test_apply_drops_the_removal_of_a_missing_triple(self):
+        store = self.make_store()
+        store.add([ALICE_KNOWS_BOB])
+        effective = store.apply(
+            Changeset.create(removed=[ALICE_KNOWS_BOB, BOB_KNOWS_CAROL], author="test")
+        )
+        self.assertEqual(effective.removed, {ALICE_KNOWS_BOB})
+        self.assertEqual(effective.added, frozenset())
+        self.assertEqual(len(store), 0)
+
+    def test_apply_of_an_empty_changeset_keeps_its_metadata(self):
+        store = self.filled_store()
+        changeset = Changeset.create(author="test", source="unit test")
+        self.assertEqual(store.apply(changeset), changeset)
         self.assertEqual(set(store.triples()), ALL)
