@@ -14,14 +14,14 @@ import dataclasses
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator
 
-from rdflib import URIRef
+from rdflib import XSD, Literal, URIRef
 
 from kgg_core.model import Changeset, Object, Triple
 
-__all__ = ["GraphStore", "InMemoryGraphStore"]
+__all__ = ["GraphStore", "InMemoryGraphStore", "as_triples", "check_pattern"]
 
 
-def _as_triples(triples: Iterable[Triple]) -> list[Triple]:
+def as_triples(triples: Iterable[Triple]) -> list[Triple]:
     """Read *triples* into a list and check that each one is a :class:`Triple`.
 
     Reading the input first means callers can pass a live iterator over the
@@ -32,6 +32,27 @@ def _as_triples(triples: Iterable[Triple]) -> list[Triple]:
         if not isinstance(triple, Triple):
             raise TypeError(f"expected a Triple, got {type(triple).__name__}: {triple!r}")
     return result
+
+
+def check_pattern(
+    subject: object, predicate: object, object: object
+) -> tuple[URIRef | None, URIRef | None, Object | None]:
+    """Check the pattern terms of :meth:`GraphStore.triples` and return them.
+
+    Each term must be ``None`` or an rdflib term: a ``URIRef`` for the subject
+    and predicate, a ``URIRef`` or ``Literal`` for the object. A plain ``str``
+    raises :class:`TypeError` instead of silently matching nothing. An
+    ``xsd:string`` literal is turned into a plain literal, as in
+    :class:`~kgg_core.model.Triple`.
+    """
+    for term, position in ((subject, "subject"), (predicate, "predicate")):
+        if term is not None and not isinstance(term, URIRef):
+            raise TypeError(f"{position} must be a URIRef or None, got {type(term).__name__}")
+    if object is not None and not isinstance(object, URIRef | Literal):
+        raise TypeError(f"object must be a URIRef, Literal or None, got {type(object).__name__}")
+    if isinstance(object, Literal) and object.datatype == XSD.string:
+        object = Literal(str(object))
+    return subject, predicate, object  # type: ignore[return-value]
 
 
 class GraphStore(ABC):
@@ -46,14 +67,21 @@ class GraphStore(ABC):
     - accept any iterable of :class:`~kgg_core.model.Triple` in ``add`` and
       ``remove``, including an iterator over the same store, and raise
       :class:`TypeError` for anything that is not a ``Triple``;
-    - let callers write to the store while they iterate over the result of
-      :meth:`triples` (it may return a snapshot);
+    - raise :class:`TypeError` in :meth:`triples` for pattern terms that are
+      not rdflib terms (use :func:`check_pattern`);
+    - make the result of :meth:`triples` behave like a snapshot, so callers
+      can write to the store while they iterate over it;
     - compare triples by RDF term equality, as :class:`Triple` does.
 
     Writes go through :meth:`apply` with a :class:`~kgg_core.model.Changeset`,
     so the history stays complete. ``add`` and ``remove`` are the building
     blocks it uses.
     """
+
+    def __bool__(self) -> bool:
+        # A store is always truthy, even when empty, so ``store or default``
+        # never replaces a valid empty store.
+        return True
 
     @abstractmethod
     def add(self, triples: Iterable[Triple]) -> int:
@@ -117,12 +145,12 @@ class InMemoryGraphStore(GraphStore):
 
     def add(self, triples: Iterable[Triple]) -> int:
         before = len(self._triples)
-        self._triples.update(_as_triples(triples))
+        self._triples.update(as_triples(triples))
         return len(self._triples) - before
 
     def remove(self, triples: Iterable[Triple]) -> int:
         before = len(self._triples)
-        self._triples.difference_update(_as_triples(triples))
+        self._triples.difference_update(as_triples(triples))
         return before - len(self._triples)
 
     def triples(
@@ -131,6 +159,7 @@ class InMemoryGraphStore(GraphStore):
         predicate: URIRef | None = None,
         object: Object | None = None,
     ) -> Iterator[Triple]:
+        subject, predicate, object = check_pattern(subject, predicate, object)
         # Build the result as a list (a snapshot), so callers can change the
         # store while they iterate over it.
         matches = [
