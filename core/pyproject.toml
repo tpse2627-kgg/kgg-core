@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["rdflib>=7,<8"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff"]
+dev = ["pytest>=8", "ruff>=0.17,<0.18"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

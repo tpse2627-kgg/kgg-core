@@ -8,6 +8,7 @@ from rdflib import BNode, Literal, URIRef
 from kgg_core import Changeset, Triple
 
 EX = "http://example.org/"
+XSD_STRING = "http://www.w3.org/2001/XMLSchema#string"
 XSD_INTEGER = URIRef("http://www.w3.org/2001/XMLSchema#integer")
 ALICE = URIRef(EX + "alice")
 BOB = URIRef(EX + "bob")
@@ -174,3 +175,24 @@ def test_changeset_is_immutable_and_hashable():
 def test_author_and_timestamp_types_are_checked(author, timestamp):
     with pytest.raises(TypeError):
         Changeset(uuid.uuid4(), [], [], author, timestamp)
+
+
+def test_literal_datatype_iri_is_checked():
+    with pytest.raises(ValueError, match="datatype"):
+        Triple(ALICE, NAME, Literal("x", datatype="foo bar"))
+
+
+def test_xsd_string_literal_equals_plain_literal():
+    typed = Triple(ALICE, NAME, Literal("Alice", datatype=URIRef(XSD_STRING)))
+    assert typed == Triple(ALICE, NAME, Literal("Alice"))
+
+
+@pytest.mark.parametrize("char", ["\x7f", "\x85"])
+def test_control_characters_in_iris_are_rejected(char):
+    with pytest.raises(ValueError):
+        Triple(URIRef(f"http://example.org/{char}"), NAME, ALICE)
+
+
+def test_source_type_is_checked():
+    with pytest.raises(TypeError, match="source"):
+        Changeset.create(author="a", source=42)
