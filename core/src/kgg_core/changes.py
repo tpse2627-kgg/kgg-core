@@ -1,0 +1,117 @@
+"""Writes to a knowledge graph: every add, update and delete is a changeset.
+
+:class:`KnowledgeGraph` wraps a :class:`~kgg_core.store.GraphStore`. Each write
+becomes one :class:`~kgg_core.model.Changeset`, is applied to the store, and
+what actually changed is appended to an ordered history. The history is what
+the LDES stream is built from later.
+
+See ``docs/decisions/0003-changesets-and-history.md`` for the reasoning.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from kgg_core.model import Changeset, Triple
+from kgg_core.store import GraphStore, as_triples
+
+__all__ = ["KnowledgeGraph", "TripleNotFoundError"]
+
+
+class TripleNotFoundError(KeyError):
+    """The triple to update is not in the graph. ``str(e)`` is the plain message."""
+
+    def __str__(self) -> str:
+        return str(self.args[0])
+
+
+class KnowledgeGraph:
+    """A graph store plus the ordered history of changesets applied to it.
+
+    All writes go through :meth:`apply` (or :meth:`add`, :meth:`update` and
+    :meth:`delete`, which build the changeset for you). Each of them returns
+    the *effective* changeset: only the triples that really changed, with the
+    id, author, timestamp and source of the write. Effective changesets that
+    are empty change nothing and are not added to the history, but their id is
+    remembered: a changeset id can be applied only once.
+
+    Write only through this class, not through ``store.add``/``store.remove``,
+    or the history misses those changes.
+
+    Attributes:
+        store: The store holding the current triples. Read from it freely.
+    """
+
+    def __init__(self, store: GraphStore, history: Iterable[Changeset] = ()) -> None:
+        """Wrap *store*, optionally continuing a *history* loaded from storage.
+
+        Pass every stored changeset, empty ones included: they stay out of
+        :attr:`history` but keep their id from being applied again.
+
+        Raises:
+            ValueError: if two changesets in *history* have the same id.
+        """
+        self.store = store
+        stored = list(history)
+        # shortcut: the whole history stays in RAM and grows with every write,
+        # page it from storage when graphs get large.
+        self._history = [cs for cs in stored if not cs.is_empty]
+        self._ids = {cs.id for cs in stored}
+        if len(self._ids) != len(stored):
+            raise ValueError("history contains the same changeset id twice")
+
+    @property
+    def history(self) -> tuple[Changeset, ...]:
+        """The applied changesets, oldest first, as a read-only tuple."""
+        return tuple(self._history)
+
+    def apply(self, changeset: Changeset) -> Changeset:
+        """Apply *changeset*, record it unless nothing changed, and return what changed.
+
+        Raises:
+            ValueError: if a changeset with the same id was applied before,
+                even one that changed nothing. The store is not touched.
+        """
+        if changeset.id in self._ids:
+            raise ValueError(f"changeset {changeset.id} is already in the history")
+        # shortcut: store write and history append are not atomic, add a transaction
+        # when the pyoxigraph store and the database history need to stay in step.
+        effective = self.store.apply(changeset)
+        self._ids.add(effective.id)
+        if not effective.is_empty:
+            self._history.append(effective)
+        return effective
+
+    def add(
+        self, triples: Iterable[Triple], *, author: str, source: str | None = None
+    ) -> Changeset:
+        """Add *triples* as one changeset. Triples already in the graph drop out."""
+        return self.apply(Changeset.create(added=triples, author=author, source=source))
+
+    def delete(
+        self, triples: Iterable[Triple], *, author: str, source: str | None = None
+    ) -> Changeset:
+        """Delete *triples* as one changeset. Triples not in the graph drop out."""
+        return self.apply(Changeset.create(removed=triples, author=author, source=source))
+
+    def update(
+        self, old: Triple, new: Triple, *, author: str, source: str | None = None
+    ) -> Changeset:
+        """Replace *old* with *new* as one changeset.
+
+        Updating a triple to itself changes nothing. If *new* is already in the
+        graph, only *old* is removed.
+
+        Raises:
+            TypeError: if *old* or *new* is not a :class:`Triple`.
+            TripleNotFoundError: a :class:`KeyError`, if *old* is not in the
+                graph, so an update never turns into a plain add.
+        """
+        as_triples([old, new])
+        if old not in self.store:
+            raise TripleNotFoundError(f"triple to update is not in the graph: {old.n3()}")
+        if old == new:
+            return self.apply(Changeset.create(author=author, source=source))
+        return self.apply(
+            Changeset.create(removed=[old], added=[new], author=author, source=source)
+        )
