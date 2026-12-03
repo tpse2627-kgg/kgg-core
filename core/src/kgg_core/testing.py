@@ -15,14 +15,26 @@ pytest and Django's test runner both pick the tests up. Each test calls
 
 from __future__ import annotations
 
-from abc import abstractmethod
-
 from rdflib import Literal, URIRef
 
 from kgg_core.model import Changeset, Triple
 from kgg_core.store import GraphStore
 
-__all__ = ["GraphStoreContract"]
+__all__ = [
+    "AGE",
+    "ALICE",
+    "ALICE_AGE",
+    "ALICE_KNOWS_BOB",
+    "ALICE_KNOWS_CAROL",
+    "ALICE_NAME",
+    "ALL",
+    "BOB",
+    "BOB_KNOWS_CAROL",
+    "CAROL",
+    "KNOWS",
+    "NAME",
+    "GraphStoreContract",
+]
 
 _EX = "http://example.org/"
 _XSD = "http://www.w3.org/2001/XMLSchema#"
@@ -51,9 +63,9 @@ class GraphStoreContract:
     the mixin on its own.
     """
 
-    @abstractmethod
     def make_store(self) -> GraphStore:
         """Return a new, empty store of the implementation under test."""
+        raise NotImplementedError("implement make_store() to return a new, empty store")
 
     def filled_store(self) -> GraphStore:
         store = self.make_store()
@@ -114,6 +126,18 @@ class GraphStoreContract:
             store.remove([(ALICE, KNOWS, BOB)])
         self.assertEqual(len(store), 0)
         self.assertNotIn((ALICE, KNOWS, BOB), store)
+
+    def test_pattern_terms_must_be_rdflib_terms(self):
+        store = self.filled_store()
+        with self.assertRaises(TypeError):
+            list(store.triples(subject=str(ALICE)))
+        with self.assertRaises(TypeError):
+            list(store.triples(predicate=str(KNOWS)))
+        with self.assertRaises(TypeError):
+            list(store.triples(object="Alice"))
+
+    def test_empty_store_is_truthy(self):
+        self.assertTrue(self.make_store())
 
     # --- pattern queries -----------------------------------------------
 
