@@ -97,6 +97,13 @@ def test_delete_accepts_a_live_query_on_the_same_store():
     assert set(graph.store.triples()) == {BOB_KNOWS_CAROL}
 
 
+def test_delete_of_nothing_is_not_recorded():
+    graph = make_graph(ALICE_KNOWS_BOB)
+    assert graph.delete([], author="alice").is_empty
+    assert graph.history == ()
+    assert ALICE_KNOWS_BOB in graph.store
+
+
 # --- update -----------------------------------------------------------------
 
 
@@ -192,6 +199,32 @@ def test_applying_a_changeset_from_the_stored_history_raises():
     with pytest.raises(ValueError):
         graph.apply(earlier)
     assert len(graph.store) == 0
+
+
+def test_empty_changeset_does_not_reserve_its_id():
+    # Only recorded changesets block their id, so a changeset that changed
+    # nothing can be applied again once it would have an effect.
+    graph = make_graph(ALICE_KNOWS_BOB)
+    cs = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
+    assert graph.apply(cs).is_empty
+    graph.delete([ALICE_KNOWS_BOB], author="alice")
+
+    assert graph.apply(cs).added == {ALICE_KNOWS_BOB}
+    assert graph.history[-1].id == cs.id
+
+
+def test_mixed_changeset_records_only_the_effective_part():
+    graph = make_graph(ALICE_KNOWS_BOB)
+    cs = graph.apply(
+        Changeset.create(
+            added=[ALICE_KNOWS_BOB, ALICE_NAME],
+            removed=[BOB_KNOWS_CAROL],
+            author="alice",
+        )
+    )
+
+    assert (cs.added, cs.removed) == ({ALICE_NAME}, frozenset())
+    assert graph.history == (cs,)
 
 
 # --- history ----------------------------------------------------------------

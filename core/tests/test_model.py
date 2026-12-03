@@ -196,3 +196,19 @@ def test_control_characters_in_iris_are_rejected(char):
 def test_source_type_is_checked():
     with pytest.raises(TypeError, match="source"):
         Changeset.create(author="a", source=42)
+
+
+def test_xsd_string_literal_is_stored_as_plain_literal():
+    typed = Triple(ALICE, NAME, Literal("Alice", datatype=URIRef(XSD_STRING)))
+    assert typed.object.datatype is None
+    assert typed.n3() == Triple(ALICE, NAME, Literal("Alice")).n3()
+
+
+def test_from_tuple_checks_the_terms():
+    with pytest.raises(TypeError):
+        Triple.from_tuple(("http://example.org/a", NAME, ALICE))
+
+
+def test_changeset_with_only_removals_is_not_empty():
+    cs = Changeset.create(removed=[Triple(ALICE, NAME, Literal("Alice"))], author="a")
+    assert not cs.is_empty
