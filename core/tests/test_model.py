@@ -200,7 +200,7 @@ def test_source_type_is_checked():
 
 
 def test_from_tuple_checks_the_terms():
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="subject"):
         Triple.from_tuple(("http://example.org/a", NAME, ALICE))
 
 
