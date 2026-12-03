@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from kgg_core import Changeset, InMemoryGraphStore, KnowledgeGraph
+from kgg_core import Changeset, InMemoryGraphStore, KnowledgeGraph, TripleNotFoundError
 from kgg_core.testing import (
     ALICE_AGE,
     ALICE_KNOWS_BOB,
@@ -151,6 +151,15 @@ def test_update_of_a_missing_triple_to_itself_still_raises():
         graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_BOB, author="alice")
 
 
+def test_update_of_a_missing_triple_raises_triple_not_found_error():
+    graph = make_graph()
+    with pytest.raises(TripleNotFoundError) as error:
+        graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, author="alice")
+
+    assert isinstance(error.value, KeyError)
+    assert str(error.value) == f"triple to update is not in the graph: {ALICE_KNOWS_BOB.n3()}"
+
+
 # --- apply ------------------------------------------------------------------
 
 
@@ -201,16 +210,15 @@ def test_applying_a_changeset_from_the_stored_history_raises():
     assert len(graph.store) == 0
 
 
-def test_empty_changeset_does_not_reserve_its_id():
-    # Only recorded changesets block their id, so a changeset that changed
-    # nothing can be applied again once it would have an effect.
+def test_a_changeset_that_changed_nothing_cannot_be_applied_again():
     graph = make_graph(ALICE_KNOWS_BOB)
     cs = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
     assert graph.apply(cs).is_empty
     graph.delete([ALICE_KNOWS_BOB], author="alice")
 
-    assert graph.apply(cs).added == {ALICE_KNOWS_BOB}
-    assert graph.history[-1].id == cs.id
+    with pytest.raises(ValueError):
+        graph.apply(cs)
+    assert len(graph.store) == 0
 
 
 # --- history ----------------------------------------------------------------
@@ -250,6 +258,22 @@ def test_graph_can_continue_a_stored_history():
     later = graph.add([ALICE_NAME], author="alice")
 
     assert graph.history == (earlier, later)
+
+
+def test_stored_history_with_a_duplicate_id_raises():
+    earlier = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
+    with pytest.raises(ValueError):
+        KnowledgeGraph(InMemoryGraphStore(), history=[earlier, earlier])
+
+
+def test_empty_changesets_in_a_stored_history_only_block_their_id():
+    empty = Changeset.create(author="alice")
+    earlier = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
+    graph = KnowledgeGraph(InMemoryGraphStore([ALICE_KNOWS_BOB]), history=[empty, earlier])
+
+    assert graph.history == (earlier,)
+    with pytest.raises(ValueError):
+        graph.apply(empty)
 
 
 # --- invalid input ----------------------------------------------------------
