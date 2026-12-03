@@ -39,6 +39,14 @@ pytest
 `python -c "from kgg_core import health; print(health())"` prints `ok`.
 If `kgg_core` cannot be imported, check that `(.venv)` is shown in the prompt.
 
+Check the code with ruff (should report `All checks passed!`):
+
+```
+ruff check .
+```
+
+Both checks also run automatically on every pull request (GitHub Actions, `.github/workflows/ci.yml`).
+
 ## Branching
 
 We use [git-flow](https://nvie.com/posts/a-successful-git-branching-model/) (to be confirmed by the team):
