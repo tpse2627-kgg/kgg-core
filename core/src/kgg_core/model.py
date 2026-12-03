@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 
 import pyoxigraph as ox
 from rdflib import XSD, Literal, URIRef
@@ -38,6 +39,20 @@ def _check_iri(term: object, position: str) -> None:
         raise ValueError(message) from None
 
 
+@lru_cache(maxsize=4096)
+def _canonical(lexical: str, datatype: str) -> str:
+    """Return the lexical form pyoxigraph stores for a typed literal.
+
+    pyoxigraph only canonicalises when it stores a literal ("1.50"^^xsd:decimal
+    becomes "1.5"), so the literal goes through a small in-memory store. The
+    cache saves that for values that come up again, e.g. from query results.
+    """
+    store = ox.Store()
+    node = ox.NamedNode("urn:kgg:canonical")
+    store.add(ox.Quad(node, node, ox.Literal(lexical, datatype=ox.NamedNode(datatype))))
+    return next(iter(store)).object.value
+
+
 def _check_object(term: object) -> Object:
     """Check an object term and return it, with ``xsd:string`` made a plain literal."""
     if isinstance(term, URIRef):
@@ -56,6 +71,14 @@ def _check_object(term: object) -> Object:
         ox.Literal(str(term), language=term.language)
     except ValueError as error:
         raise ValueError(f"object is not a valid literal: {term!r} ({error})") from None
+    # Take the form pyoxigraph stores, so the history shows what the store holds.
+    if term.datatype is not None:
+        lexical = _canonical(str(term), str(term.datatype))
+        if lexical != str(term):
+            # normalize=False, or rdflib turns "10"^^xsd:double back into "10.0".
+            return Literal(lexical, datatype=term.datatype, normalize=False)
+    elif term.language is not None and term.language != term.language.lower():
+        return Literal(str(term), lang=term.language.lower())
     return term
 
 
@@ -76,6 +99,8 @@ class Triple:
     A literal typed ``xsd:string`` is stored as a plain literal, since RDF 1.1
     treats ``"x"^^xsd:string`` and ``"x"`` as the same value but rdflib does
     not. This keeps the in-memory store and pyoxigraph consistent.
+    Other typed literals and language tags get the form pyoxigraph stores, so
+    ``"1.50"^^xsd:decimal`` becomes ``"1.5"`` and ``@en-US`` becomes ``@en-us``.
 
     Raises:
         TypeError: if a term has the wrong type.
@@ -91,6 +116,11 @@ class Triple:
         _check_iri(self.subject, "subject")
         _check_iri(self.predicate, "predicate")
         object.__setattr__(self, "object", _check_object(self.object))
+
+    def __reduce__(self):
+        # Rebuild copies and pickles through __post_init__: rdflib's own pickling
+        # drops normalize=False, so "10"^^xsd:double would come back as "10.0".
+        return (type(self), self.as_tuple())
 
     @classmethod
     def from_tuple(cls, terms: tuple[object, object, object]) -> Triple:

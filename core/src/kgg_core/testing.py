@@ -214,6 +214,23 @@ class GraphStoreContract:
         self.assertEqual(set(store.triples()), {odd_number, odd_lang})
         self.assertEqual(store.remove(list(store.triples())), 2)
 
+    def test_typed_literals_are_stored_in_canonical_form(self):
+        # pyoxigraph stores "1.50"^^xsd:decimal as "1.5"; Triple does the same,
+        # so both forms are one triple and a triple reads back as it was added.
+        store = self.make_store()
+        decimal = URIRef(_XSD + "decimal")
+        written = Triple(ALICE, AGE, Literal("1.50", datatype=decimal))
+        self.assertEqual(store.add([written]), 1)
+        self.assertEqual(store.add([Triple(ALICE, AGE, Literal("1.5", datatype=decimal))]), 0)
+        self.assertEqual(list(store.triples()), [written])
+        self.assertEqual(str(written.object), "1.5")
+        # rdflib spells "10"^^xsd:double as "10.0", so reading it back from a
+        # store must not turn it into a second triple.
+        double = Triple(ALICE, AGE, Literal(10.0))
+        self.assertEqual(store.add([double]), 1)
+        self.assertIn(double, set(store.triples()))
+        self.assertEqual(len(store), 2)
+
     # --- writing while reading -----------------------------------------
 
     def test_remove_while_iterating(self):
