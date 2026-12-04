@@ -21,3 +21,8 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
+
+[tool.ruff.format]
+# Shared formatting rules, so `ruff format` gives the same result for everyone
+quote-style = "double"
+indent-style = "space"

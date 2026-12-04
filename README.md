@@ -48,6 +48,8 @@ ruff format --check .
 
 All checks also run automatically on every pull request and on every push to `develop` (GitHub Actions, `.github/workflows/ci.yml`).
 
+Format your code with `ruff format .` before committing. The shared rules are in `core/pyproject.toml`, so everyone gets the same result.
+
 ## Branching
 
 We use [git-flow](https://nvie.com/posts/a-successful-git-branching-model/) (to be confirmed by the team):
