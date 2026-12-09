@@ -1,5 +1,5 @@
 import pytest
-from rdflib import Literal
+from rdflib import Literal, URIRef
 
 from kgg_core import HistoryEntry, InMemoryGraphStore, KnowledgeGraph, Triple, changes_of
 from kgg_core.testing import (
@@ -117,3 +117,8 @@ def test_function_reads_any_history():
 def test_target_must_be_a_triple_or_uriref(target):
     with pytest.raises(TypeError):
         changes_of([], target)
+
+
+def test_invalid_subject_iri_is_rejected():
+    with pytest.raises(ValueError, match="not a valid absolute IRI"):
+        changes_of([], URIRef("not an iri"))
