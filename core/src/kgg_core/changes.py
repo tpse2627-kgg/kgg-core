@@ -69,7 +69,7 @@ class KnowledgeGraph:
         return tuple(self._history)
 
     def changes_of(self, target: Triple | URIRef) -> list[HistoryEntry]:
-        """Return the changesets that touched a triple or subject, oldest first.
+        """Return the changesets that touched a triple or subject, in history order.
 
         See :func:`kgg_core.history.changes_of` for what matches and what it raises.
         """

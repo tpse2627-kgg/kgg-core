@@ -16,6 +16,7 @@ from typing import Literal
 from rdflib import URIRef
 
 from kgg_core.model import Changeset, Triple
+from kgg_core.store import check_pattern
 
 __all__ = ["HistoryEntry", "Operation", "changes_of"]
 
@@ -42,7 +43,10 @@ class HistoryEntry:
 
 
 def changes_of(history: Iterable[Changeset], target: Triple | URIRef) -> list[HistoryEntry]:
-    """Return the changesets in *history* that touched *target*, oldest first.
+    """Return the changesets in *history* that touched *target*, in history order.
+
+    The entries keep the order of *history*, the order in which the
+    changesets were applied; they are not sorted by timestamp.
 
     A :class:`~kgg_core.model.Triple` matches only itself. A subject
     (:class:`~rdflib.URIRef`) matches every triple with it as subject, not
@@ -55,8 +59,12 @@ def changes_of(history: Iterable[Changeset], target: Triple | URIRef) -> list[Hi
 
     Raises:
         TypeError: if *target* is not a Triple or a URIRef.
+        ValueError: if the subject is not a valid absolute IRI, as in
+            ``GraphStore.triples()``.
     """
-    if not isinstance(target, Triple | URIRef):
+    if isinstance(target, URIRef):
+        check_pattern(target, None, None)
+    elif not isinstance(target, Triple):
         raise TypeError(f"target must be a Triple or a URIRef, got {type(target).__name__}")
     entries = []
     for changeset in history:
