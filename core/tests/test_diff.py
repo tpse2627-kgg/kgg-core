@@ -145,6 +145,18 @@ def test_start_after_end_is_rejected():
         graph.diff(start=T0 + timedelta(minutes=1), end=T0)
 
 
+def test_start_after_end_is_rejected_for_an_id_and_a_timestamp():
+    early = changeset_at(5, added=[ALICE_NAME])
+    late = changeset_at(10, added=[ALICE_KNOWS_BOB])
+    history = [early, late]
+
+    with pytest.raises(ValueError, match="later than end"):
+        diff(history, start=late.id, end=T0 + timedelta(minutes=5))
+    with pytest.raises(ValueError, match="later than end"):
+        diff(history, start=T0 + timedelta(minutes=10), end=early.id)
+    assert diff(history, start=early.id, end=T0 + timedelta(minutes=10)).added == {ALICE_KNOWS_BOB}
+
+
 def test_timestamp_without_timezone_is_rejected():
     with pytest.raises(ValueError, match="timezone"):
         diff([], start=datetime(2026, 12, 9, 10, 0))

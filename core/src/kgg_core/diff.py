@@ -68,7 +68,7 @@ def diff(history: Sequence[Changeset], start: Point = None, end: Point = None) -
     positions = {cs.id: index for index, cs in enumerate(history)}
     start_index = _position(start, positions)
     end_index = _position(end, positions)
-    _check_order(start, end, start_index, end_index)
+    _check_order(history, start, end, start_index, end_index)
 
     added: set[Triple] = set()
     removed: set[Triple] = set()
@@ -109,10 +109,25 @@ def _position(point: Point, positions: dict[uuid.UUID, int]) -> int | None:
     raise TypeError(f"expected a changeset id, a datetime or None, got {type(point).__name__}")
 
 
-def _check_order(start: Point, end: Point, start_index: int | None, end_index: int | None) -> None:
-    if start_index is not None and end_index is not None and start_index > end_index:
-        raise ValueError("start comes after end in the history")
-    if isinstance(start, datetime) and isinstance(end, datetime) and start > end:
+def _check_order(
+    history: Sequence[Changeset],
+    start: Point,
+    end: Point,
+    start_index: int | None,
+    end_index: int | None,
+) -> None:
+    """Raise ValueError if *start* comes after *end*."""
+    if start_index is not None and end_index is not None:
+        # Two ids: compare positions, since timestamps can tie or go backwards.
+        if start_index > end_index:
+            raise ValueError("start comes after end in the history")
+        return
+    # A timestamp on at least one side: compare times, using the timestamp
+    # of the changeset for an id.
+    start_time = history[start_index].timestamp if start_index is not None else start
+    end_time = history[end_index].timestamp if end_index is not None else end
+    both_times = isinstance(start_time, datetime) and isinstance(end_time, datetime)
+    if both_times and start_time > end_time:
         raise ValueError("start is later than end")
 
 
