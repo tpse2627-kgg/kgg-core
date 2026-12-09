@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from rdflib import URIRef
+
+from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.model import Changeset, Triple
 from kgg_core.store import GraphStore, as_triples
 
@@ -64,6 +67,13 @@ class KnowledgeGraph:
     def history(self) -> tuple[Changeset, ...]:
         """The applied changesets, oldest first, as a read-only tuple."""
         return tuple(self._history)
+
+    def changes_of(self, target: Triple | URIRef) -> list[HistoryEntry]:
+        """Return the changesets that touched a triple or subject, oldest first.
+
+        See :func:`kgg_core.history.changes_of` for what matches and what it raises.
+        """
+        return changes_of(self._history, target)
 
     def apply(self, changeset: Changeset) -> Changeset:
         """Apply *changeset*, record it unless nothing changed, and return what changed.
