@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from rdflib import URIRef
+
 from kgg_core.diff import GraphDiff, Point, diff
+from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.model import Changeset, Triple
 from kgg_core.store import GraphStore, as_triples
 
@@ -73,6 +76,13 @@ class KnowledgeGraph:
         :func:`kgg_core.diff.diff` for what they mean and what it raises.
         """
         return diff(self._history, start, end)
+
+    def changes_of(self, target: Triple | URIRef) -> list[HistoryEntry]:
+        """Return the changesets that touched a triple or subject, in history order.
+
+        See :func:`kgg_core.history.changes_of` for what matches and what it raises.
+        """
+        return changes_of(self._history, target)
 
     def apply(self, changeset: Changeset) -> Changeset:
         """Apply *changeset*, record it unless nothing changed, and return what changed.
