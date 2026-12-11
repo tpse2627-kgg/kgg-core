@@ -14,6 +14,7 @@ from collections.abc import Iterable
 
 from rdflib import URIRef
 
+from kgg_core.diff import GraphDiff, Point, diff
 from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.model import Changeset, Triple
 from kgg_core.store import GraphStore, as_triples
@@ -67,6 +68,14 @@ class KnowledgeGraph:
     def history(self) -> tuple[Changeset, ...]:
         """The applied changesets, oldest first, as a read-only tuple."""
         return tuple(self._history)
+
+    def diff(self, start: Point = None, end: Point = None) -> GraphDiff:
+        """Return the net change after *start*, up to and including *end*.
+
+        Each point is a changeset id, a timezone-aware datetime or None; see
+        :func:`kgg_core.diff.diff` for what they mean and what it raises.
+        """
+        return diff(self._history, start, end)
 
     def changes_of(self, target: Triple | URIRef) -> list[HistoryEntry]:
         """Return the changesets that touched a triple or subject, in history order.
