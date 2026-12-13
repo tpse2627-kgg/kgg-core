@@ -12,10 +12,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from rdflib import URIRef
+from rdflib import Graph, URIRef
 
 from kgg_core.diff import GraphDiff, Point, diff
 from kgg_core.history import HistoryEntry, changes_of
+from kgg_core.ldes import ldes_page
 from kgg_core.model import Changeset, Triple
 from kgg_core.store import GraphStore, as_triples
 
@@ -83,6 +84,17 @@ class KnowledgeGraph:
         See :func:`kgg_core.history.changes_of` for what matches and what it raises.
         """
         return changes_of(self._history, target)
+
+    def ldes_page(
+        self, page: int, *, stream_iri: URIRef, graph_iri: URIRef, page_size: int = 100
+    ) -> Graph:
+        """Return page *page* of the LDES stream of this graph's history.
+
+        See :func:`kgg_core.ldes.ldes_page` for the page layout and what it raises.
+        """
+        return ldes_page(
+            self._history, page, stream_iri=stream_iri, graph_iri=graph_iri, page_size=page_size
+        )
 
     def apply(self, changeset: Changeset) -> Changeset:
         """Apply *changeset*, record it unless nothing changed, and return what changed.
