@@ -1,0 +1,52 @@
+# 0004: The changeset history as an LDES event stream
+
+**Status:** proposed · **Date:** 12.12.2026 · **Issue:** [#41](https://github.com/tpse2627-kgg/kgg-core/issues/41)
+
+## Context
+
+Other systems should be able to follow every change to the graph, so the changeset history (0003) is published as a Linked Data Event Stream (LDES). The REST endpoint `GET /ldes` (tpse2627-kgg/kgg-django#14) serves it. The issue asks for one member per changeset with a timestamp path and a version-of relation, in pages that link to the next page.
+
+Three facts from earlier decisions shape the design:
+
+- A changeset is a diff: it holds only the triples that were added or removed, not the full state of anything. We agreed to publish these diffs as they are, because building a full version per member would mean replaying the history for every member.
+- The history order is the order of `apply`. Timestamps can tie or even run backwards (two writers at once, a clock set back, imports with old timestamps), see 0003.
+- The changeset `id` is the LDES member id (`urn:uuid:…`), see 0001.
+
+The graph is meant to hold large amounts of data, so the stream must stay cheap to serve when the history grows.
+
+## Decision
+
+`kgg_core/ldes.py` adds **`ldes_page(history, page, *, stream_iri, graph_iri, page_size=100)`**, which returns one page of the stream as an `rdflib.Graph`: the stream head, the members of the page and the link to the next page. `KnowledgeGraph.ldes_page(page, ...)` does the same for its own history and slices the page directly from it, without copying the whole history. kgg-django serialises the graph and handles HTTP.
+
+**Members.** Every changeset in the history is one member, described with the [Talis changeset vocabulary](http://purl.org/vocab/changeset/schema#) (`cs:`):
+
+| Triple in the member | Value |
+|---|---|
+| `<urn:uuid:id> a cs:ChangeSet` | member IRI from the changeset id |
+| `cs:subjectOfChange` | `graph_iri`, the graph the changeset belongs to |
+| `schema:position` | position in the history, from 1, `xsd:integer` |
+| `cs:createdDate` | `timestamp`, `xsd:dateTime` |
+| `cs:creatorName` | `author` |
+| `cs:addition` / `cs:removal` | one `rdf:Statement` per added or removed triple |
+
+- **The statements are blank nodes, new ones for every member.** The reference client only takes blank nodes (or a named graph) into a member, so with IRIs the triples would be missing. A client reads each blank node only once, so a triple that one member adds and a later one removes needs its own node in each member.
+- **The order is the position in the history, not the timestamp.** The head names only `ldes:sequencePath schema:position`. There is **no `ldes:timestampPath`**: a client would sort by time, which is wrong when timestamps run backwards. The timestamp is still in every member, so only the head has to change if this is revisited.
+- **There is no `ldes:versionOfPath`.** A member is a diff, not a full version of an object. Clients that keep only the latest version of each object would drop every changeset but the last one. The link to the graph is `cs:subjectOfChange` in each member instead. Talis meant it for one resource per changeset, we use it for the whole graph.
+- **`source` is not published.** The issue does not ask for it, kgg-django does not set it yet, and it could expose file paths. It can be added later as `dc:source`.
+
+**Pages.** Page *n* is `<stream_iri>?page=n` and holds the positions `(n - 1) * page_size + 1` to `n * page_size`.
+
+- Every page carries the full head, with `tree:view` pointing to the page itself.
+- **A full page links to page *n + 1* at once**, with a `tree:GreaterThanOrEqualToRelation` on `schema:position` and the value `n * page_size + 1`, even while page *n + 1* is still empty. A full page therefore never changes again and can be cached as immutable. The last page has 0 to `page_size - 1` members, and an empty history gives an empty page 1.
+- `page_size` is 100 by default. It must not change once clients read the stream, because that moves the page boundaries. The value should be checked with real data from the client.
+
+**Errors.** A page past the last one raises `PageNotFoundError`, a `KeyError` (404 in the API). A `page` or `page_size` below 1 raises `ValueError` (400). `stream_iri` and `graph_iri` are checked like the IRIs of a triple (`TypeError`, `ValueError`), and `stream_iri` must not contain `?` or `#`, because the page IRIs are built from it.
+
+## Consequences
+
+- **The stream differs from the wording of the issue:** no timestamp path and no version-of relation, for the reasons above. If the client needs to query the stream by time, `KnowledgeGraph.apply()` could reject timestamps older than the last one, and the head could then name `ldes:timestampPath` with `ldes:sequencePath` as the tie-breaker. That changes 0003 and needs its own issue.
+- Clients cannot use their version features (e.g. building the state at a version), because members are diffs. A consumer applies `cs:addition` and `cs:removal` itself.
+- **Members can be large.** Every changed triple becomes five triples in the member, and `page_size` counts members, not triples. A large import is one changeset and therefore one large member.
+- kgg-django#14 builds `stream_iri` from the request URL, because clients check that a page IRI matches the URL they fetched. It can send full pages with `Cache-Control: immutable`, but not the last page.
+- Validity is checked by hand with the reference client [`ldes-client`](https://github.com/rdf-connect/ldes-client), not in CI. The unit tests check the structure of the pages.
+- The whole history still lives in memory (see 0003), so `ldes_page` reads it from there.
