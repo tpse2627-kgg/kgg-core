@@ -5,6 +5,7 @@ from kgg_core.diff import ChangesetNotFoundError, GraphDiff, diff
 from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.ldes import PageNotFoundError, ldes_page
 from kgg_core.model import Changeset, Triple
+from kgg_core.replay import replay
 from kgg_core.store import GraphStore, InMemoryGraphStore
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "diff",
     "health",
     "ldes_page",
+    "replay",
 ]
 
 
