@@ -81,6 +81,11 @@ def relations(g, number):
     return list(g.objects(page_iri(number), TREE.relation))
 
 
+def immutable(g, number):
+    """Return the ``ldes:immutable`` value of the page, ``None`` if it has none."""
+    return g.value(page_iri(number), LDES.immutable)
+
+
 def assert_head(g, number):
     assert (STREAM, RDF.type, LDES.EventStream) in g
     assert (STREAM, LDES.sequencePath, SDO.position) in g
@@ -195,7 +200,10 @@ def test_members_are_split_into_pages():
         assert positions(g) == expected
         # No data of members from other pages.
         assert set(g.subjects(RDF.type, CS.ChangeSet)) == set(expected)
-    assert relations(page(graph, 3), 3) == []
+    last = page(graph, 3)
+    assert relations(last, 3) == []
+    # The last page still gets members, so clients must fetch it again.
+    assert immutable(last, 3) is None
 
 
 def test_full_page_does_not_change_when_members_are_added():
@@ -215,6 +223,10 @@ def test_full_page_links_to_the_next_page(number):
     value = g.value(relation, TREE.value)
     assert value == Literal(number * 3 + 1)
     assert value.datatype == XSD.integer
+    # Clients check ldes:immutable before the Cache-Control header.
+    flag = immutable(g, number)
+    assert flag == Literal(True)
+    assert flag.datatype == XSD.boolean
 
 
 def test_exactly_full_last_page_links_to_an_empty_page():
@@ -222,10 +234,41 @@ def test_exactly_full_last_page_links_to_an_empty_page():
     full = page(graph, 2)
     [relation] = relations(full, 2)
     assert full.value(relation, TREE.node) == page_iri(3)
+    assert immutable(full, 2) == Literal(True)
     g = page(graph, 3)
     assert_head(g, 3)
     assert members(g) == set()
     assert relations(g, 3) == []
+    assert immutable(g, 3) is None
+
+
+class HistoryWithWriteDuringRead(list):
+    """A history that gets *extra* appended right after a page has been sliced from it.
+
+    This is a write from another request that comes in while the page is built.
+    """
+
+    def __init__(self, changesets, extra):
+        super().__init__(changesets)
+        self.extra = extra
+
+    def __getitem__(self, key):
+        result = super().__getitem__(key)
+        if isinstance(key, slice) and self.extra is not None:
+            self.append(self.extra)
+            self.extra = None
+        return result
+
+
+def test_write_during_page_build_does_not_link_a_short_page():
+    first, second, third = graph_with(3).history
+    history = HistoryWithWriteDuringRead([first, second], extra=third)
+    g = ldes_page(history, 1, stream_iri=STREAM, graph_iri=GRAPH, page_size=3)
+    assert positions(g) == {member_iri(first): 1, member_iri(second): 2}
+    # A link would mark the page as full, so django would cache it and
+    # clients would never see the third member.
+    assert relations(g, 1) == []
+    assert immutable(g, 1) is None
 
 
 def test_default_page_size_is_100():
