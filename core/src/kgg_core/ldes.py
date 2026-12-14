@@ -13,7 +13,8 @@ therefore names only ``ldes:sequencePath``, no ``ldes:timestampPath``, and no
 
 Page *n* holds the positions ``(n - 1) * page_size + 1`` to ``n * page_size``.
 A full page links to page *n + 1* at once, even while that page is still
-empty, so a full page never changes again and can be cached. ``page_size``
+empty, so a full page never changes again and can be cached. It is marked
+``ldes:immutable true``, the last page is not. ``page_size``
 must therefore stay the same once clients read the stream.
 
 See ``docs/decisions/0004-ldes-event-stream.md`` for the reasoning.
@@ -98,13 +99,18 @@ def ldes_page(
 
     start = (page - 1) * page_size
     end = start + page_size
-    # Slicing reads only this page, without copying the whole history.
-    for position, changeset in enumerate(history[start:end], start=start + 1):
+    # Slicing reads only this page, without copying the whole history. The
+    # history is read only once: a write from another request between two
+    # reads could otherwise mark a page with too few members as full.
+    changesets = history[start:end]
+    for position, changeset in enumerate(changesets, start=start + 1):
         member = URIRef(f"urn:uuid:{changeset.id}")
         g.add((stream_iri, TREE.member, member))
         _add_member(g, member, changeset, position, graph_iri)
 
-    if len(history) >= end:
+    if len(changesets) == page_size:
+        # Clients check this before the Cache-Control header.
+        g.add((view, LDES.immutable, Literal(True)))
         relation = BNode()
         g.add((view, TREE.relation, relation))
         g.add((relation, RDF.type, TREE.GreaterThanOrEqualToRelation))
