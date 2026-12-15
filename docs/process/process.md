@@ -44,6 +44,12 @@ Every pull request is reviewed against the [code review checklist](code-review-c
 - A review is requested as soon as the pull request is ready and completed within **two working days**.
 - Work intended for the AG meeting is submitted for review no later than **four working days before the meeting**. This leaves two working days for the review and two for changes, so that it can be merged in time for the demo.
 
+## Automated tests
+
+- **When:** GitHub Actions runs ruff and all tests on every pull request and every push to `develop`, in kgg-core and kgg-django. kgg-frontend has no tests yet.
+- **Who:** The author writes the tests for a change and fixes a red run. The reviewer checks that the tests cover the new behaviour.
+- A pull request is merged only when the checks are green.
+
 ## Definition of Done
 
 A story is done when:
