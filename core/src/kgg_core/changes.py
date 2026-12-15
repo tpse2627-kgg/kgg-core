@@ -102,7 +102,12 @@ class KnowledgeGraph:
         """Rebuild the graph at *at* by replaying this graph's history.
 
         See :func:`kgg_core.replay.replay` for details and what it raises.
+
+        Raises:
+            ValueError: if *store* is this graph's own :attr:`store`.
         """
+        if store is self.store:
+            raise ValueError("cannot replay into the graph's own live store")
         return replay(self._history, at, store=store)
 
     def apply(self, changeset: Changeset) -> Changeset:

@@ -24,11 +24,12 @@ def replay(
     """Rebuild the graph at timestamp *at* by replaying *history* into *store*.
 
     Applies every changeset in *history* whose timestamp is less than or equal
-    to *at* (``changeset.timestamp <= at``), preserving the order of *history*.
-    When *store* is ``None``, a fresh :class:`~kgg_core.store.InMemoryGraphStore`
-    is created and returned; otherwise *store* is populated in place and
-    returned so callers can pass any :class:`~kgg_core.store.GraphStore`
-    implementation.
+    to *at* (``changeset.timestamp <= at``), preserving the order of *history*
+    rather than sorting by timestamp (so ties and out-of-order timestamps follow
+    history order, matching :func:`~kgg_core.diff.diff`). When *store* is
+    ``None``, a fresh :class:`~kgg_core.store.InMemoryGraphStore` is created and
+    returned; otherwise *store* is populated in place and returned so callers
+    can pass any :class:`~kgg_core.store.GraphStore` implementation.
 
     Args:
         history: Applied changesets, oldest first, as ``KnowledgeGraph.history``.

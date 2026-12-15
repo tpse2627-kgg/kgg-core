@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from rdflib import Literal, URIRef
 
-from kgg_core import Changeset, GraphStore, InMemoryGraphStore, KnowledgeGraph, Triple, replay
-from kgg_core.model import Object
-from kgg_core.store import as_triples, check_pattern
+from kgg_core import Changeset, InMemoryGraphStore, KnowledgeGraph, Triple, replay
 
 T0 = datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
 T1 = T0 + timedelta(minutes=10)
@@ -24,48 +22,8 @@ TRIPLE_2 = Triple(S1, P, Literal("two"))
 TRIPLE_3 = Triple(S2, P, Literal("three"))
 
 
-class CustomGraphStore(GraphStore):
-    def __init__(self) -> None:
-        self._items: list[Triple] = []
-
-    def add(self, triples: Iterable[Triple]) -> int:
-        added = 0
-        for triple in as_triples(triples):
-            if triple not in self._items:
-                self._items.append(triple)
-                added += 1
-        return added
-
-    def remove(self, triples: Iterable[Triple]) -> int:
-        removed = 0
-        for triple in as_triples(triples):
-            if triple in self._items:
-                self._items.remove(triple)
-                removed += 1
-        return removed
-
-    def triples(
-        self,
-        subject: URIRef | None = None,
-        predicate: URIRef | None = None,
-        object: Object | None = None,
-    ) -> Iterator[Triple]:
-        subject, predicate, object = check_pattern(subject, predicate, object)
-        return iter(
-            [
-                t
-                for t in list(self._items)
-                if (subject is None or t.subject == subject)
-                and (predicate is None or t.predicate == predicate)
-                and (object is None or t.object == object)
-            ]
-        )
-
-    def __contains__(self, triple: object) -> bool:
-        return isinstance(triple, Triple) and triple in self._items
-
-    def __len__(self) -> int:
-        return len(self._items)
+class CustomGraphStore(InMemoryGraphStore):
+    pass
 
 
 def _changeset_at(
@@ -119,6 +77,25 @@ def test_replay_at_and_after_last_changeset() -> None:
     assert set(after_last.triples()) == {TRIPLE_2}
 
 
+def test_replay_same_timestamp_preserves_history_order() -> None:
+    history = [
+        _changeset_at(T1, added=[TRIPLE_1]),
+        _changeset_at(T1, removed=[TRIPLE_1]),
+    ]
+    store = replay(history, T1)
+    assert len(store) == 0
+
+
+def test_replay_out_of_order_timestamps() -> None:
+    history = [
+        _changeset_at(T0, added=[TRIPLE_1]),
+        _changeset_at(T2, removed=[TRIPLE_1], added=[TRIPLE_2]),
+        _changeset_at(T1, removed=[TRIPLE_2], added=[TRIPLE_3]),
+    ]
+    store = replay(history, T1 + timedelta(minutes=5))
+    assert set(store.triples()) == {TRIPLE_1, TRIPLE_3}
+
+
 def test_replay_works_with_any_graph_store() -> None:
     custom = CustomGraphStore()
     returned = replay(_sample_history(), T2, store=custom)
@@ -134,6 +111,16 @@ def test_knowledge_graph_replay_method() -> None:
     rebuilt = kg.replay(T1)
     assert set(rebuilt.triples()) == {TRIPLE_1, TRIPLE_3}
     assert set(kg.store.triples()) == {TRIPLE_2}
+
+
+def test_knowledge_graph_replay_rejects_own_store() -> None:
+    kg = KnowledgeGraph(InMemoryGraphStore())
+    kg.apply(_changeset_at(T1, added=[TRIPLE_1]))
+    kg.apply(_changeset_at(T2, removed=[TRIPLE_1]))
+    assert len(kg.store) == 0
+
+    with pytest.raises(ValueError, match="live store"):
+        kg.replay(T1, store=kg.store)
 
 
 def test_replay_rejects_non_empty_store() -> None:
