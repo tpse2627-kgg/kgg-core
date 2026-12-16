@@ -31,4 +31,4 @@ All four return the **effective** changeset from `GraphStore.apply()`, and that 
 - kgg-django views only parse input, call `add`/`update`/`delete` and return the result. The rules live in the core.
 - Writing to `store` directly bypasses the history. The docstring says so; nothing enforces it.
 - **The store write and the history entry are not atomic.** If the process dies in between, the graph and its history disagree. Fixing it needs a transaction across the pyoxigraph store and the database. It is marked as a `shortcut:` in the code.
-- **No concurrency control.** Two Django workers writing at once can interleave. Same fix as above.
+- **Writes are locked within one process only** (tpse2627-kgg/kgg-django#23). `KnowledgeGraph` holds an `RLock` around every write: creating the changeset, the check for the old triple in `update`, and `apply`. kgg-django adds its own lock around applying a changeset and saving it, so both histories have the same order. Several threads are safe. Several worker processes do not work: pyoxigraph locks the store directory, so a second process cannot even open it. So run kgg-django with one process and several threads.

@@ -1,9 +1,10 @@
+import threading
 import unittest
 
 import pytest
 from rdflib import Literal, URIRef
 
-from kgg_core import GraphStore, InMemoryGraphStore
+from kgg_core import GraphStore, InMemoryGraphStore, Triple
 from kgg_core.store import as_triples, check_pattern
 from kgg_core.testing import ALICE, ALICE_KNOWS_BOB, ALL, BOB, KNOWS, GraphStoreContract
 
@@ -27,6 +28,27 @@ def test_triples_returns_an_iterator():
     result = store.triples()
     assert next(result) == ALICE_KNOWS_BOB
     assert next(result, None) is None
+
+
+def test_triples_can_be_read_while_another_thread_writes():
+    store = InMemoryGraphStore(ALL)
+
+    class WritingPattern(URIRef):
+        """Matches like ALICE, but lets another thread write during each comparison."""
+
+        __hash__ = URIRef.__hash__
+
+        def __eq__(self, other):
+            new = Triple(BOB, KNOWS, URIRef(f"http://example.org/{len(store)}"))
+            writer = threading.Thread(target=store.add, args=([new],))
+            writer.start()
+            writer.join()
+            return str(self) == str(other)
+
+    found = set(store.triples(subject=WritingPattern(ALICE)))
+
+    assert found == {t for t in ALL if t.subject == ALICE}
+    assert len(store) > len(ALL)
 
 
 def test_graph_store_cannot_be_instantiated():
