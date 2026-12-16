@@ -46,9 +46,8 @@ Every pull request is reviewed against the [code review checklist](code-review-c
 
 ## Automated tests
 
-- **When:** GitHub Actions runs ruff and all tests on every pull request and every push to `develop`, in kgg-core and kgg-django. kgg-frontend has no tests yet.
+- **When:** GitHub Actions runs ruff and all tests on every pull request and every push to `develop`, in kgg-core and kgg-django. kgg-frontend has no tests and no CI yet.
 - **Who:** The author writes the tests for a change and fixes a red run. The reviewer checks that the tests cover the new behaviour.
-- A pull request is merged only when the checks are green.
 
 ## Definition of Done
 
