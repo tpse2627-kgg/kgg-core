@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from contextlib import closing, nullcontext
 from datetime import datetime
 from typing import IO
 
@@ -22,7 +23,7 @@ import pyoxigraph as ox
 from rdflib import RDF, Literal, URIRef
 from rdflib.namespace import SDO
 
-from kgg_core.ldes import CS, TREE
+from kgg_core.ldes import CS, LDES, TREE
 from kgg_core.model import Changeset, Triple
 from kgg_core.store import GraphStore, InMemoryGraphStore
 
@@ -55,65 +56,117 @@ class LdesReader:
 
         Args:
             fetch: Gets the address of a page and returns its N-Triples, as
-                ``bytes``, ``str`` or an open binary file.
+                ``bytes``, ``str`` or an open binary file, which is closed
+                after reading. The address of every next page comes from the
+                stream, so *fetch* must check it if the stream is not trusted.
             page: Address of the first page of the stream.
         """
         self.store: GraphStore = InMemoryGraphStore()
         self.position = 0
         self._fetch = fetch
+        # The page with the last applied member, and the id of that member.
         self._page = page
+        self._last_id: uuid.UUID | None = None
 
     def update(self) -> list[Changeset]:
         """Load what is new, apply it to :attr:`store` and return it, oldest first.
 
-        The first call reads the whole stream. Later calls start at the last
-        page read so far, because only that page can have new members. If
+        The first call reads the whole stream. Later calls start at the page
+        with the last applied member, because older pages never change. If
         anything fails, also in *fetch*, the reader stays as it was and
         ``update`` can be called again.
 
         Raises:
-            ValueError: if a position is missing or exists twice, a member is
-                incomplete, or the links between the pages are not a simple chain.
+            ValueError: if a page is not part of a stream, a position is
+                missing or exists twice, a member is incomplete or does not fit
+                the graph, the links between the pages are not a simple chain,
+                or the history was replaced since the last call. After a
+                replaced history only a new reader helps.
             SyntaxError: if a page is not valid N-Triples.
         """
-        members: list[tuple[int, Changeset]] = []
+        members: list[tuple[int, Changeset, str]] = []
         seen: set[str] = set()
-        page, next_page = self._page, self._page
-        while next_page is not None:
-            page = next_page
+        page: str | None = self._page
+        while page is not None:
             if page in seen:
                 raise ValueError(f"the stream links back to page {page!r}")
             seen.add(page)
             page_members, next_page = _read_page(self._fetch(page))
-            members += page_members
+            members += [(position, changeset, page) for position, changeset in page_members]
+            page = next_page
 
         members.sort(key=lambda member: member[0])
-        # The first page can repeat members that are already applied. They are
+        # The first page repeats members that are already applied. They are
         # checked too, so every update is as strict as reading from page 1.
         last = min(self.position, members[0][0] - 1) if members else 0
-        for position, _ in members:
+        for position, _, _ in members:
             if position == last:
                 raise ValueError(f"position {position} exists twice in the stream")
             if position != last + 1:
                 raise ValueError(f"position {last + 1} is missing in the stream")
             last = position
 
-        new = [changeset for position, changeset in members if position > self.position]
-        for changeset in new:
+        if self._last_id is not None and not any(
+            position == self.position and changeset.id == self._last_id
+            for position, changeset, _ in members
+        ):
+            raise ValueError(
+                f"the history of the stream was replaced: position {self.position} "
+                f"is no longer changeset {self._last_id}"
+            )
+
+        new = [member for member in members if member[0] > self.position]
+        self._check_fit(new)
+        for _, changeset, _ in new:
             self.store.apply(changeset)
-        self.position += len(new)
-        self._page = page
-        return new
+        if new:
+            self.position, newest, self._page = new[-1]
+            self._last_id = newest.id
+        return [changeset for _, changeset, _ in new]
+
+    def _check_fit(self, members: list[tuple[int, Changeset, str]]) -> None:
+        """Check that every changeset really changes what it says, without applying it.
+
+        The stream holds only effective changes, so anything else means that
+        the stream and the graph have drifted apart.
+        """
+        # Only the triples touched so far, instead of a copy of the store.
+        touched: dict[Triple, bool] = {}
+        for position, changeset, _ in members:
+            for triple in changeset.removed:
+                if not touched.get(triple, triple in self.store):
+                    raise ValueError(
+                        f"position {position} removes a triple that is not in the graph: "
+                        f"{triple.n3()}"
+                    )
+                touched[triple] = False
+            for triple in changeset.added:
+                if touched.get(triple, triple in self.store):
+                    raise ValueError(
+                        f"position {position} adds a triple that is already in the graph: "
+                        f"{triple.n3()}"
+                    )
+                touched[triple] = True
 
 
 def _read_page(data: bytes | str | IO[bytes]) -> tuple[list[tuple[int, Changeset]], str | None]:
     """Return the members of one page with their positions, and the next page."""
     # One dataset per page: blank node labels are only unique inside a page.
-    page = ox.Dataset(ox.parse(data, format=ox.RdfFormat.N_TRIPLES))
-    members = [
-        _read_member(page, quad.object)
-        for quad in page.quads_for_predicate(ox.NamedNode(TREE.member))
-    ]
+    with nullcontext() if isinstance(data, bytes | str) else closing(data):
+        page = ox.Dataset(ox.parse(data, format=ox.RdfFormat.N_TRIPLES))
+    # An empty or foreign page would otherwise look like the end of the stream.
+    if not any(_values(page, stream, TREE.view) for stream in _of_type(page, LDES.EventStream)):
+        raise ValueError("not a page of an LDES stream: no ldes:EventStream with a tree:view")
+
+    members = []
+    statements = set(_of_type(page, RDF.Statement))
+    for quad in page.quads_for_predicate(ox.NamedNode(TREE.member)):
+        members.append(_read_member(page, quad.object))
+        for link in (CS.addition, CS.removal):
+            statements.difference_update(_values(page, quad.object, link))
+    if statements:
+        raise ValueError("a page has a statement that belongs to no member")
+
     links = {quad.object.value for quad in page.quads_for_predicate(ox.NamedNode(TREE.node))}
     if len(links) > 1:
         raise ValueError(f"a page links to more than one next page: {sorted(links)}")
@@ -131,6 +184,8 @@ def _read_member(page: ox.Dataset, member: ox.NamedNode) -> tuple[int, Changeset
         author=_value(page, member, CS.creatorName).value,
         timestamp=datetime.fromisoformat(_value(page, member, CS.createdDate).value),
     )
+    if changeset.is_empty:
+        raise ValueError(f"{member} neither adds nor removes a triple")
     return position, changeset
 
 
@@ -139,6 +194,12 @@ def _read_statements(page: ox.Dataset, member: ox.NamedNode, link: URIRef) -> li
         Triple(*(_term(_value(page, node, p)) for p in (RDF.subject, RDF.predicate, RDF.object)))
         for node in _values(page, member, link)
     ]
+
+
+def _of_type(page: ox.Dataset, rdf_type: URIRef) -> list:
+    wanted = ox.NamedNode(RDF.type)
+    quads = page.quads_for_object(ox.NamedNode(rdf_type))
+    return [quad.subject for quad in quads if quad.predicate == wanted]
 
 
 def _values(page: ox.Dataset, node: ox.NamedNode | ox.BlankNode, predicate: URIRef) -> list:
