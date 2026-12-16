@@ -2,7 +2,8 @@
 
 :func:`graph_from_ldes` reads a whole stream and returns the graph.
 :class:`LdesReader` does the same and can then continue with what is new. Both
-use only the pages of the stream, never our own history.
+use only the pages of the stream, never our own history. :func:`read_history`
+reads the history that a store keeps in the same form.
 
 The caller passes a function that loads one page, so the core needs no HTTP
 library. The pages are read with pyoxigraph, because rdflib fails on IRIs with
@@ -14,20 +15,20 @@ See ``docs/decisions/0004-ldes-event-stream.md`` for the reasoning.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import closing, nullcontext
 from datetime import datetime
 from typing import IO
 
 import pyoxigraph as ox
 from rdflib import RDF, Literal, URIRef
-from rdflib.namespace import SDO
+from rdflib.namespace import DCTERMS, SDO
 
 from kgg_core.ldes import CS, LDES, TREE
 from kgg_core.model import Changeset, Triple
 from kgg_core.store import GraphStore, InMemoryGraphStore
 
-__all__ = ["LdesReader", "graph_from_ldes"]
+__all__ = ["LdesReader", "graph_from_ldes", "read_history"]
 
 FetchPage = Callable[[str], bytes | str | IO[bytes]]
 """Loads the page with the given address and returns it as N-Triples."""
@@ -41,6 +42,36 @@ def graph_from_ldes(fetch: FetchPage, page: str) -> GraphStore:
     reader = LdesReader(fetch, page)
     reader.update()
     return reader.store
+
+
+def read_history(graph: ox.Dataset) -> list[Changeset]:
+    """Return the history a store wrote with :func:`~kgg_core.ldes.member_triples`.
+
+    The members of the stream come first, in the order of ``schema:position``,
+    then the empty changesets. ``KnowledgeGraph`` takes the list as its history.
+
+    Raises:
+        ValueError: if a position is missing or exists twice, or a changeset is
+            incomplete, or has changes but is not a member of the stream.
+    """
+    members = [
+        _read_member(graph, quad.object)
+        for quad in graph.quads_for_predicate(ox.NamedNode(TREE.member))
+    ]
+    members.sort(key=lambda member: member[0])
+    _check_positions([position for position, _ in members], 0)
+    history = [changeset for _, changeset in members]
+
+    listed = {changeset.id for changeset in history}
+    empty = [
+        _read_changeset(graph, node)
+        for node in _of_type(graph, CS.ChangeSet)
+        if uuid.UUID(node.value) not in listed
+    ]
+    for changeset in empty:
+        if not changeset.is_empty:
+            raise ValueError(f"changeset {changeset.id} has changes but is not a member")
+    return history + sorted(empty, key=lambda changeset: (changeset.timestamp, changeset.id))
 
 
 class LdesReader:
@@ -99,12 +130,7 @@ class LdesReader:
         # The first page repeats members that are already applied. They are
         # checked too, so every update is as strict as reading from page 1.
         last = min(self.position, members[0][0] - 1) if members else 0
-        for position, _, _ in members:
-            if position == last:
-                raise ValueError(f"position {position} exists twice in the stream")
-            if position != last + 1:
-                raise ValueError(f"position {last + 1} is missing in the stream")
-            last = position
+        _check_positions([position for position, _, _ in members], last)
 
         if self._last_id is not None and not any(
             position == self.position and changeset.id == self._last_id
@@ -173,20 +199,37 @@ def _read_page(data: bytes | str | IO[bytes]) -> tuple[list[tuple[int, Changeset
     return members, next(iter(links), None)
 
 
+def _check_positions(positions: Iterable[int], last: int) -> None:
+    """Check that the sorted *positions* continue after *last* without a gap."""
+    for position in positions:
+        if position == last:
+            raise ValueError(f"position {position} exists twice in the stream")
+        if position != last + 1:
+            raise ValueError(f"position {last + 1} is missing in the stream")
+        last = position
+
+
 def _read_member(page: ox.Dataset, member: ox.NamedNode) -> tuple[int, Changeset]:
     position = int(_value(page, member, SDO.position).value)
     if position < 1:
         raise ValueError(f"position must be at least 1, got {position}")
-    changeset = Changeset(
+    changeset = _read_changeset(page, member)
+    if changeset.is_empty:
+        raise ValueError(f"{member} neither adds nor removes a triple")
+    return position, changeset
+
+
+def _read_changeset(page: ox.Dataset, member: ox.NamedNode) -> Changeset:
+    # Only a store keeps the source, the published stream does not have it.
+    source = _values(page, member, DCTERMS.source)
+    return Changeset(
         id=uuid.UUID(member.value),
         added=_read_statements(page, member, CS.addition),
         removed=_read_statements(page, member, CS.removal),
         author=_value(page, member, CS.creatorName).value,
         timestamp=datetime.fromisoformat(_value(page, member, CS.createdDate).value),
+        source=source[0].value if source else None,
     )
-    if changeset.is_empty:
-        raise ValueError(f"{member} neither adds nor removes a triple")
-    return position, changeset
 
 
 def _read_statements(page: ox.Dataset, member: ox.NamedNode, link: URIRef) -> list[Triple]:

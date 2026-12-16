@@ -17,19 +17,22 @@ empty, so a full page never changes again and can be cached. It is marked
 ``ldes:immutable true``, the last page is not. ``page_size``
 must therefore stay the same once clients read the stream.
 
+:func:`member_triples` describes one changeset as a member. A store can keep the
+history in the same form; :func:`kgg_core.ldes_reader.read_history` reads it back.
+
 See ``docs/decisions/0004-ldes-event-stream.md`` for the reasoning.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 from rdflib import RDF, XSD, BNode, Graph, Literal, Namespace, URIRef
-from rdflib.namespace import SDO
+from rdflib.namespace import DCTERMS, SDO
 
-from kgg_core.model import Changeset, _check_iri
+from kgg_core.model import Changeset, Object, _check_iri
 
-__all__ = ["PageNotFoundError", "ldes_page"]
+__all__ = ["PageNotFoundError", "ldes_page", "member_triples"]
 
 LDES = Namespace("https://w3id.org/ldes#")
 TREE = Namespace("https://w3id.org/tree#")
@@ -104,9 +107,9 @@ def ldes_page(
     # reads could otherwise mark a page with too few members as full.
     changesets = history[start:end]
     for position, changeset in enumerate(changesets, start=start + 1):
-        member = URIRef(f"urn:uuid:{changeset.id}")
-        g.add((stream_iri, TREE.member, member))
-        _add_member(g, member, changeset, position, graph_iri)
+        g.add((stream_iri, TREE.member, _member_iri(changeset)))
+        for triple in member_triples(changeset, position, graph_iri):
+            g.add(triple)
 
     if len(changesets) == page_size:
         # Clients check this before the Cache-Control header.
@@ -124,21 +127,45 @@ def _page_iri(stream_iri: URIRef, page: int) -> URIRef:
     return URIRef(f"{stream_iri}?page={page}")
 
 
-def _add_member(
-    g: Graph, member: URIRef, changeset: Changeset, position: int, graph_iri: URIRef
-) -> None:
-    g.add((member, RDF.type, CS.ChangeSet))
-    g.add((member, CS.subjectOfChange, graph_iri))
-    g.add((member, SDO.position, Literal(position, datatype=XSD.integer)))
-    g.add((member, CS.createdDate, Literal(changeset.timestamp, datatype=XSD.dateTime)))
-    g.add((member, CS.creatorName, Literal(changeset.author)))
+def _member_iri(changeset: Changeset) -> URIRef:
+    return URIRef(f"urn:uuid:{changeset.id}")
+
+
+def member_triples(
+    changeset: Changeset,
+    position: int | None,
+    graph_iri: URIRef,
+    *,
+    with_source: bool = False,
+) -> Iterator[tuple[URIRef | BNode, URIRef, Object | BNode]]:
+    """Yield the RDF triples that describe *changeset*, without ``tree:member``.
+
+    The subject is ``<urn:uuid:…>`` with the changeset id.
+
+    Args:
+        position: Position in the history, from 1. ``None`` for an empty
+            changeset: it is stored so that its id stays used, but it is not a
+            member of the stream.
+        graph_iri: IRI of the graph the changeset belongs to.
+        with_source: Also yield ``dcterms:source``. Only for a store, not for
+            the published stream: the source may expose file paths.
+    """
+    member = _member_iri(changeset)
+    yield member, RDF.type, CS.ChangeSet
+    yield member, CS.subjectOfChange, graph_iri
+    if position is not None:
+        yield member, SDO.position, Literal(position, datatype=XSD.integer)
+    yield member, CS.createdDate, Literal(changeset.timestamp, datatype=XSD.dateTime)
+    yield member, CS.creatorName, Literal(changeset.author)
+    if with_source and changeset.source is not None:
+        yield member, DCTERMS.source, Literal(changeset.source)
     for link, triples in ((CS.addition, changeset.added), (CS.removal, changeset.removed)):
         for triple in triples:
             # A new blank node per member: a client reads each blank node only
             # once, so a node shared by two members would lose the triple.
             statement = BNode()
-            g.add((member, link, statement))
-            g.add((statement, RDF.type, RDF.Statement))
-            g.add((statement, RDF.subject, triple.subject))
-            g.add((statement, RDF.predicate, triple.predicate))
-            g.add((statement, RDF.object, triple.object))
+            yield member, link, statement
+            yield statement, RDF.type, RDF.Statement
+            yield statement, RDF.subject, triple.subject
+            yield statement, RDF.predicate, triple.predicate
+            yield statement, RDF.object, triple.object
