@@ -1,4 +1,6 @@
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -310,3 +312,82 @@ def test_update_from_a_non_triple_raises_type_error():
     graph = make_graph(ALICE_KNOWS_BOB)
     with pytest.raises(TypeError):
         graph.update(("s", "p", "o"), ALICE_KNOWS_CAROL, author="alice")
+
+
+# --- parallel writes --------------------------------------------------------
+
+# How long a paused write waits for the other one. With the lock the other write
+# cannot get in between, so the pause always ends after this time.
+PAUSE = 0.3
+
+
+def test_parallel_updates_of_the_same_triple_succeed_only_once():
+    both_checked = threading.Barrier(2)
+
+    class PausingStore(InMemoryGraphStore):
+        def __contains__(self, triple):
+            found = super().__contains__(triple)
+            if triple == ALICE_KNOWS_BOB:
+                try:
+                    both_checked.wait(PAUSE)
+                except threading.BrokenBarrierError:
+                    pass
+            return found
+
+    graph = KnowledgeGraph(PausingStore([ALICE_KNOWS_BOB]))
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(graph.update, ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, author="alice")
+        second = pool.submit(graph.update, ALICE_KNOWS_BOB, BOB_KNOWS_CAROL, author="bob")
+        errors = [first.exception(), second.exception()]
+
+    assert [type(e) for e in errors if e] == [TripleNotFoundError]
+    assert len(graph.store) == 1
+    assert len(graph.history) == 1
+
+
+class PausingAfterApplyStore(InMemoryGraphStore):
+    """Pauses the first write after it changed the store, until another write is done."""
+
+    def __init__(self):
+        super().__init__()
+        self.first_applied = threading.Event()
+        self.other_done = threading.Event()
+
+    def apply(self, changeset):
+        effective = super().apply(changeset)
+        if not self.first_applied.is_set():
+            self.first_applied.set()
+            self.other_done.wait(PAUSE)
+        return effective
+
+
+def test_parallel_writes_are_recorded_in_the_order_they_were_applied():
+    store = PausingAfterApplyStore()
+    graph = KnowledgeGraph(store)
+
+    with ThreadPoolExecutor(1) as pool:
+        add = pool.submit(graph.add, [ALICE_KNOWS_BOB], author="alice")
+        assert store.first_applied.wait(5)
+        deleted = graph.delete([ALICE_KNOWS_BOB], author="bob")
+        store.other_done.set()
+        added = add.result()
+
+    assert deleted.removed == {ALICE_KNOWS_BOB}
+    assert graph.history == (added, deleted)
+
+
+def test_parallel_applies_of_the_same_changeset_succeed_only_once():
+    store = PausingAfterApplyStore()
+    graph = KnowledgeGraph(store)
+    cs = Changeset.create(added=[ALICE_KNOWS_BOB], author="alice")
+
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(graph.apply, cs)
+        assert store.first_applied.wait(5)
+        with pytest.raises(ValueError):
+            graph.apply(cs)
+        store.other_done.set()
+
+    assert first.result() == cs
+    assert graph.history == (cs,)
