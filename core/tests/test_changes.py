@@ -391,3 +391,31 @@ def test_parallel_applies_of_the_same_changeset_succeed_only_once():
 
     assert first.result() == cs
     assert graph.history == (cs,)
+
+
+@pytest.mark.parametrize("method", ["add", "delete"])
+def test_parallel_writes_are_recorded_in_the_order_of_their_timestamps(method, monkeypatch):
+    graph = make_graph(ALICE_KNOWS_BOB) if method == "delete" else make_graph()
+    create = Changeset.create
+    created = []
+    first_created = threading.Event()
+    other_done = threading.Event()
+
+    def pausing_create(**kwargs):
+        changeset = create(**kwargs)
+        created.append(changeset.id)
+        if not first_created.is_set():
+            first_created.set()
+            other_done.wait(PAUSE)
+        return changeset
+
+    monkeypatch.setattr(Changeset, "create", pausing_create)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(getattr(graph, method), [ALICE_KNOWS_BOB], author="alice")
+        assert first_created.wait(5)
+        graph.add([ALICE_NAME], author="bob")
+        other_done.set()
+        first.result()
+
+    # Compare creation order, because two timestamps can tie.
+    assert [cs.id for cs in graph.history] == created
