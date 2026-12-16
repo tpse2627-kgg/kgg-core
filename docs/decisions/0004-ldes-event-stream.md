@@ -45,9 +45,9 @@ The graph is meant to hold large amounts of data, so the stream must stay cheap 
 **Reading the stream back** ([#50](https://github.com/tpse2627-kgg/kgg-core/issues/50)). `kgg_core/ldes_reader.py` rebuilds the graph from the pages alone, without our history. `graph_from_ldes(fetch, page)` returns the graph as a `GraphStore`. `LdesReader(fetch, page)` keeps it up to date: `update()` applies what is new and returns it as changesets.
 
 - **The caller passes `fetch`,** a function that gets the address of a page and returns it as N-Triples. So the core needs no HTTP library, and `GET /ldes` has to offer N-Triples.
-- **Members are applied in the order of `schema:position`,** first the removals, then the additions. Reading continues at the last page read, because full pages never change.
-- **A wrong graph is never returned.** A missing or repeated position or an incomplete member raises `ValueError`, before anything is applied.
-- **It relies on the stream only growing.** If the history behind the same address is reset, start again with a new `LdesReader`.
+- **Members are applied in the order of `schema:position`,** first the removals, then the additions. Reading continues at the page with the last applied member, because older pages never change.
+- **Errors instead of a wrong graph.** `update()` raises `ValueError` before anything is applied if a position is missing or repeated, a member is incomplete, a page has no stream head (e.g. an empty answer), or a changeset does not fit the graph, such as removing a triple that is not there. The history holds only effective changesets (0003), so the last case is always an error.
+- **A replaced history is an error too,** e.g. after the data on the server was deleted. The reader compares the id of the last applied changeset with the one now at that position. Start again with a new `LdesReader` then. Not detected for certain: a history that is replaced while one `update()` is still loading its pages, if the changesets of both happen to fit together.
 
 ## Consequences
 
