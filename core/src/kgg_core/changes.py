@@ -70,7 +70,9 @@ class KnowledgeGraph:
         self._ids = {cs.id for cs in stored}
         if len(self._ids) != len(stored):
             raise ValueError("history contains the same changeset id twice")
-        # Reentrant, because update() holds it while it calls apply().
+        # Reentrant, because add(), delete() and update() hold it while they call
+        # apply(). They also create the changeset under it, so timestamps do not run
+        # backwards between parallel writes.
         self._lock = threading.RLock()
 
     @property
@@ -138,13 +140,15 @@ class KnowledgeGraph:
         self, triples: Iterable[Triple], *, author: str, source: str | None = None
     ) -> Changeset:
         """Add *triples* as one changeset. Triples already in the graph drop out."""
-        return self.apply(Changeset.create(added=triples, author=author, source=source))
+        with self._lock:
+            return self.apply(Changeset.create(added=triples, author=author, source=source))
 
     def delete(
         self, triples: Iterable[Triple], *, author: str, source: str | None = None
     ) -> Changeset:
         """Delete *triples* as one changeset. Triples not in the graph drop out."""
-        return self.apply(Changeset.create(removed=triples, author=author, source=source))
+        with self._lock:
+            return self.apply(Changeset.create(removed=triples, author=author, source=source))
 
     def update(
         self, old: Triple, new: Triple, *, author: str, source: str | None = None
