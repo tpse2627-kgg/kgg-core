@@ -1,10 +1,12 @@
+import io
 import re
 
 import pytest
-from rdflib import XSD, BNode, Literal, Namespace, URIRef
+from rdflib import RDF, XSD, BNode, Literal, Namespace, URIRef
 from rdflib.namespace import SDO
 
 from kgg_core import (
+    Changeset,
     GraphStore,
     InMemoryGraphStore,
     KnowledgeGraph,
@@ -14,6 +16,7 @@ from kgg_core import (
 )
 from kgg_core.testing import ALICE_AGE, ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, ALICE_NAME
 
+LDES = Namespace("https://w3id.org/ldes#")
 TREE = Namespace("https://w3id.org/tree#")
 CS = Namespace("http://purl.org/vocab/changeset/schema#")
 
@@ -220,7 +223,11 @@ def drop_member(position):
     def change(number, g):
         member = member_at(g, position)
         if member is not None:
-            g.remove((None, TREE.member, member))
+            for node in list(g.objects(member)):
+                if isinstance(node, BNode):
+                    g.remove((node, None, None))
+            g.remove((member, None, None))
+            g.remove((None, None, member))
 
     return change
 
@@ -337,3 +344,167 @@ def test_error_of_fetch_is_passed_on():
         reader.update()
     assert reader.position == 0
     assert len(reader.store) == 0
+
+
+# --- pages with missing lines -----------------------------------------
+
+
+def drop(predicate, number=1):
+    """Remove every line with *predicate* from page *number*."""
+
+    def change(page_number, g):
+        if page_number == number:
+            g.remove((None, predicate, None))
+
+    return change
+
+
+def test_member_without_any_change():
+    def change(number, g):
+        for node in list(g.objects(None, CS.addition)):
+            g.remove((node, None, None))
+        g.remove((None, CS.addition, None))
+
+    with pytest.raises(ValueError, match="neither adds nor removes"):
+        graph_from_ldes(Server(graph_with(5), change_page=change).fetch, STREAM)
+
+
+def test_member_without_one_of_its_links():
+    # The update still has its removal, so only the left over statement shows it.
+    graph = graph_with(1)
+    graph.update(item(0), item(1), author="alice")
+
+    def change(number, g):
+        member = member_at(g, 2)
+        if member is not None:
+            g.remove((member, CS.addition, None))
+
+    with pytest.raises(ValueError, match="statement that belongs to no member"):
+        graph_from_ldes(Server(graph, change_page=change).fetch, STREAM)
+
+
+def test_last_member_is_not_listed():
+    # No position after it could show the gap.
+    server = Server(graph_with(5), change_page=drop(TREE.member, number=3))
+    with pytest.raises(ValueError, match="statement that belongs to no member"):
+        graph_from_ldes(server.fetch, STREAM)
+
+
+@pytest.mark.parametrize("number", [1, 2])
+@pytest.mark.parametrize(
+    "data", [b"", b"<http://example.org/s> <http://example.org/p> <http://example.org/o> .\n"]
+)
+def test_page_that_is_not_part_of_a_stream(number, data):
+    server = Server(graph_with(5))
+
+    def fetch(url):
+        page = server.fetch(url)
+        return data if len(server.requests) == number else page
+
+    reader = LdesReader(fetch, STREAM)
+    with pytest.raises(ValueError, match="not a page of an LDES stream"):
+        reader.update()
+    assert reader.position == 0
+    assert len(reader.store) == 0
+
+
+@pytest.mark.parametrize("missing", ["type", "view"])
+def test_page_with_an_incomplete_head(missing):
+    def change(number, g):
+        if missing == "type":
+            g.remove((None, RDF.type, LDES.EventStream))
+        else:
+            g.remove((None, TREE.view, None))
+
+    with pytest.raises(ValueError, match="not a page of an LDES stream"):
+        graph_from_ldes(Server(graph_with(1), change_page=change).fetch, STREAM)
+
+
+# --- changesets that do not fit the graph -----------------------------
+
+
+def history_of(*changes):
+    """A graph with a history that was never checked against a store."""
+    changesets = [
+        Changeset.create(added=added, removed=removed, author="alice") for added, removed in changes
+    ]
+    return KnowledgeGraph(InMemoryGraphStore(), history=changesets)
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ([([item(0)], []), ([], [item(1)])], "removes a triple that is not in the graph"),
+        ([([item(0)], []), ([item(0)], [])], "adds a triple that is already in the graph"),
+        (
+            [([item(0)], []), ([], [item(0)]), ([], [item(0)])],
+            "removes a triple that is not in the graph",
+        ),
+    ],
+    ids=["remove missing", "add twice", "remove twice"],
+)
+def test_changeset_that_does_not_fit(changes, message):
+    reader = LdesReader(Server(history_of(*changes)).fetch, STREAM)
+    with pytest.raises(ValueError, match=f"position {len(changes)} {message}"):
+        reader.update()
+    assert reader.position == 0
+    assert len(reader.store) == 0
+
+
+def test_changeset_that_does_not_fit_while_continuing():
+    changes = [([item(0)], [])]
+    server = Server(history_of(*changes))
+    reader = LdesReader(server.fetch, STREAM)
+    first = reader.update()
+
+    good = Changeset.create(added=[item(1)], removed=[item(0)], author="alice")
+    bad = Changeset.create(removed=[item(0)], author="alice")
+    server.graph = KnowledgeGraph(InMemoryGraphStore(), history=[*first, good, bad])
+    with pytest.raises(ValueError, match="position 3 removes a triple"):
+        reader.update()
+    assert reader.position == 1
+    assert triples(reader.store) == {item(0)}
+
+
+# --- the server starts again with a new history -----------------------
+
+
+@pytest.mark.parametrize(
+    "before, after, page_size",
+    [(3, 5, 2), (3, 3, 2), (2, 5, 2), (3, 5, 10), (3, 1, 10), (3, 0, 10)],
+    ids=["longer", "same length", "after a full page", "one page", "shorter", "empty"],
+)
+def test_history_was_replaced(before, after, page_size):
+    server = Server(graph_with(before), page_size=page_size)
+    reader = LdesReader(server.fetch, STREAM)
+    reader.update()
+    old = triples(reader.store)
+
+    server.graph = graph_with(after)
+    with pytest.raises(ValueError, match="history of the stream was replaced"):
+        reader.update()
+    assert reader.position == before
+    assert triples(reader.store) == old
+
+
+# --- open files -------------------------------------------------------
+
+
+def test_open_files_are_read_and_closed():
+    graph = graph_with(3)
+    server = Server(graph)
+    files = []
+
+    def fetch(url):
+        files.append(io.BytesIO(server.fetch(url)))
+        return files[-1]
+
+    assert triples(graph_from_ldes(fetch, STREAM)) == triples(graph.store)
+    assert [file.closed for file in files] == [True, True]
+
+
+def test_open_file_is_closed_when_the_page_is_invalid():
+    file = io.BytesIO(b"<html>")
+    with pytest.raises(SyntaxError):
+        graph_from_ldes(lambda url: file, STREAM)
+    assert file.closed
