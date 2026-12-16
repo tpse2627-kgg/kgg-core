@@ -10,6 +10,7 @@ See ``docs/decisions/0003-changesets-and-history.md`` for the reasoning.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -45,6 +46,9 @@ class KnowledgeGraph:
     Write only through this class, not through ``store.add``/``store.remove``,
     or the history misses those changes.
 
+    Writes from several threads run one after the other, so the history has the
+    order in which they were applied. This holds within one process only.
+
     Attributes:
         store: The store holding the current triples. Read from it freely.
     """
@@ -66,6 +70,8 @@ class KnowledgeGraph:
         self._ids = {cs.id for cs in stored}
         if len(self._ids) != len(stored):
             raise ValueError("history contains the same changeset id twice")
+        # Reentrant, because update() holds it while it calls apply().
+        self._lock = threading.RLock()
 
     @property
     def history(self) -> tuple[Changeset, ...]:
@@ -117,15 +123,16 @@ class KnowledgeGraph:
             ValueError: if a changeset with the same id was applied before,
                 even one that changed nothing. The store is not touched.
         """
-        if changeset.id in self._ids:
-            raise ValueError(f"changeset {changeset.id} is already in the history")
-        # shortcut: store write and history append are not atomic, add a transaction
-        # when the pyoxigraph store and the database history need to stay in step.
-        effective = self.store.apply(changeset)
-        self._ids.add(effective.id)
-        if not effective.is_empty:
-            self._history.append(effective)
-        return effective
+        with self._lock:
+            if changeset.id in self._ids:
+                raise ValueError(f"changeset {changeset.id} is already in the history")
+            # shortcut: store write and history append are not atomic, add a transaction
+            # when the pyoxigraph store and the database history need to stay in step.
+            effective = self.store.apply(changeset)
+            self._ids.add(effective.id)
+            if not effective.is_empty:
+                self._history.append(effective)
+            return effective
 
     def add(
         self, triples: Iterable[Triple], *, author: str, source: str | None = None
@@ -153,10 +160,11 @@ class KnowledgeGraph:
                 graph, so an update never turns into a plain add.
         """
         as_triples([old, new])
-        if old not in self.store:
-            raise TripleNotFoundError(f"triple to update is not in the graph: {old.n3()}")
-        if old == new:
-            return self.apply(Changeset.create(author=author, source=source))
-        return self.apply(
-            Changeset.create(removed=[old], added=[new], author=author, source=source)
-        )
+        with self._lock:
+            if old not in self.store:
+                raise TripleNotFoundError(f"triple to update is not in the graph: {old.n3()}")
+            if old == new:
+                return self.apply(Changeset.create(author=author, source=source))
+            return self.apply(
+                Changeset.create(removed=[old], added=[new], author=author, source=source)
+            )
