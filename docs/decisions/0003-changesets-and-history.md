@@ -30,7 +30,6 @@ All four return the **effective** changeset from `GraphStore.apply()`, and that 
 ## Consequences
 
 - kgg-django views only parse input, call `add`/`update`/`delete` and return the result. The rules live in the core.
-- Writing to `store` directly bypasses the history. The docstring says so; nothing enforces it.
+- Writing to `store` directly bypasses the history. The docstring says so; nothing enforces it. Only a store with triples but no history at all is noticed: kgg-django does not load it.
 - **The current graph and the stored history cannot differ.** If a write fails or the process is killed, either both have the change or none. The history in memory is extended only after the store has written the change.
-- **`GraphStore.add()` and `remove()` still bypass the history,** also on disk. A store with triples but without history does not load in kgg-django.
 - **Writes are locked within one process only** (tpse2627-kgg/kgg-django#23). `KnowledgeGraph` holds an `RLock` around every write: creating the changeset, the check for the old triple in `update`, and `apply`. The store numbers the changesets in the order it applies them, so both histories have the same order. Several threads are safe. Several worker processes do not work: pyoxigraph locks the store directory, so a second process cannot even open it. So run kgg-django with one process and several threads.
