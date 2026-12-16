@@ -11,6 +11,7 @@ See ``docs/decisions/0003-changesets-and-history.md`` for the reasoning.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 
 from rdflib import Graph, URIRef
 
@@ -18,6 +19,7 @@ from kgg_core.diff import GraphDiff, Point, diff
 from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.ldes import ldes_page
 from kgg_core.model import Changeset, Triple
+from kgg_core.replay import replay
 from kgg_core.store import GraphStore, as_triples
 
 __all__ = ["KnowledgeGraph", "TripleNotFoundError"]
@@ -95,6 +97,18 @@ class KnowledgeGraph:
         return ldes_page(
             self._history, page, stream_iri=stream_iri, graph_iri=graph_iri, page_size=page_size
         )
+
+    def replay(self, at: datetime, store: GraphStore | None = None) -> GraphStore:
+        """Rebuild the graph at *at* by replaying this graph's history.
+
+        See :func:`kgg_core.replay.replay` for details and what it raises.
+
+        Raises:
+            ValueError: if *store* is this graph's own :attr:`store`.
+        """
+        if store is self.store:
+            raise ValueError("cannot replay into the graph's own live store")
+        return replay(self._history, at, store=store)
 
     def apply(self, changeset: Changeset) -> Changeset:
         """Apply *changeset*, record it unless nothing changed, and return what changed.
