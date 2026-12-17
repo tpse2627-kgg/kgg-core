@@ -42,10 +42,17 @@ The graph is meant to hold large amounts of data, so the stream must stay cheap 
 
 **Errors.** A page past the last one raises `PageNotFoundError`, a `KeyError` (404 in the API). A `page` or `page_size` below 1 raises `ValueError` (400). `stream_iri` and `graph_iri` are checked like the IRIs of a triple (`TypeError`, `ValueError`), and `stream_iri` must not contain `?` or `#`, because the page IRIs are built from it.
 
+**Reading the stream back** ([#50](https://github.com/tpse2627-kgg/kgg-core/issues/50)). `kgg_core/ldes_reader.py` rebuilds the graph from the pages alone, without our history. `graph_from_ldes(fetch, page)` returns the graph as a `GraphStore`. `LdesReader(fetch, page)` keeps it up to date: `update()` applies what is new and returns it as changesets.
+
+- **The caller passes `fetch`,** a function that gets the address of a page and returns it as N-Triples. So the core needs no HTTP library, and `GET /ldes` has to offer N-Triples.
+- **Members are applied in the order of `schema:position`,** first the removals, then the additions. Reading continues at the page with the last applied member, because older pages never change.
+- **Errors instead of a wrong graph.** `update()` raises `ValueError` before anything is applied if a position is missing or repeated, a member is incomplete, a page has no stream head (e.g. an empty answer), or a changeset does not fit the graph, such as removing a triple that is not there. The history holds only effective changesets (0003), so the last case is always an error.
+- **A replaced history is an error too,** e.g. after the data on the server was deleted. The reader compares the id of the last applied changeset with the one now at that position. Start again with a new `LdesReader` then. Not detected for certain: a history that is replaced while one `update()` is still loading its pages, if the changesets of both happen to fit together.
+
 ## Consequences
 
 - **The stream differs from the wording of the issue:** no timestamp path and no version-of relation, for the reasons above. If the client needs to query the stream by time, `KnowledgeGraph.apply()` could reject timestamps older than the last one, and the head could then name `ldes:timestampPath` with `ldes:sequencePath` as the tie-breaker. That changes 0003 and needs its own issue.
-- Clients cannot use their version features (e.g. building the state at a version), because members are diffs. A consumer applies `cs:addition` and `cs:removal` itself.
+- Clients cannot use their version features (e.g. building the state at a version), because members are diffs. A consumer applies `cs:addition` and `cs:removal` itself, as `LdesReader` does.
 - **Members can be large.** Every changed triple becomes five triples in the member, and `page_size` counts members, not triples. A large import is one changeset and therefore one large member.
 - kgg-django#14 builds `stream_iri` from the request URL, because clients check that a page IRI matches the URL they fetched. For the same reason `GET /ldes` without `page` redirects to `?page=1`. It can send full pages with `Cache-Control: immutable`, but not the last page.
 - kgg-django#14 should send N-Triples only, because it keeps `xsd:double` values as they are. Turtle and JSON-LD do not: rdflib shortens doubles in Turtle (`49.87282534` becomes `4.987283e+01`) and writes them as JSON numbers in JSON-LD, so a client reads back another text (`10` becomes `1.0E1`). With `INF` or `NaN` the JSON is invalid and the whole page cannot be read.
