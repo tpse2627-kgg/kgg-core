@@ -159,10 +159,11 @@ class InMemoryGraphStore(GraphStore):
     ) -> Iterator[Triple]:
         subject, predicate, object = check_pattern(subject, predicate, object)
         # Build the result as a list (a snapshot), so callers can change the
-        # store while they iterate over it.
+        # store while they iterate over it. Scan a copy, because another thread
+        # may write during the scan.
         matches = [
             t
-            for t in self._triples
+            for t in self._triples.copy()
             if (subject is None or t.subject == subject)
             and (predicate is None or t.predicate == predicate)
             and (object is None or t.object == object)
