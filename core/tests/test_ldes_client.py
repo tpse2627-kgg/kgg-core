@@ -1,6 +1,7 @@
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.error import HTTPError
 
 import pytest
 from rdflib import Literal, URIRef
@@ -16,7 +17,13 @@ def server():
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            http.requests.append(self.path)
             path, _, page = self.path.partition("?page=")
+            if path == "/missing" or (page == "2" and http.redirect):
+                self.send_response(404 if path == "/missing" else 302)
+                self.send_header("Location", http.redirect or "")
+                self.end_headers()
+                return
             if path == "/triples":
                 body = json.dumps([triple.n3() for triple in http.graph.store.triples()]).encode()
             else:
@@ -35,6 +42,7 @@ def server():
     with HTTPServer(("127.0.0.1", 0), Handler) as http:
         http.address = http.next_host = f"http://127.0.0.1:{http.server_port}"
         http.graph = KnowledgeGraph(InMemoryGraphStore())
+        http.requests, http.redirect = [], None
         threading.Thread(target=http.serve_forever, daemon=True).start()
         yield http
         http.shutdown()
@@ -128,3 +136,21 @@ def test_next_page_on_another_server_is_not_loaded(server):
 
     with pytest.raises(ValueError, match="example.org"):
         list(new_lines(open_stream(stream), stream, first=True))
+
+
+def test_wrong_address_stops_with_a_message(server, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["ldes_client", f"{server.address}/missing"])
+
+    with pytest.raises(SystemExit, match="404"):
+        main()
+
+
+def test_redirect_to_another_address_is_not_followed(server):
+    for triple in (ALICE_AGE, ALICE_NAME):
+        server.graph.add([triple], author="alice")
+    server.redirect = f"{server.address}/secret"
+    stream = f"{server.address}/ldes"
+
+    with pytest.raises(HTTPError, match="302"):
+        list(new_lines(open_stream(stream), stream, first=True))
+    assert "/secret" not in server.requests
