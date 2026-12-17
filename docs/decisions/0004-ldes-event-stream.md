@@ -32,7 +32,7 @@ The graph is meant to hold large amounts of data, so the stream must stay cheap 
 - **The statements are blank nodes, new ones for every member.** The reference client only takes blank nodes (or a named graph) into a member, so with IRIs the triples would be missing. A client reads each blank node only once, so a triple that one member adds and a later one removes needs its own node in each member.
 - **The order is the position in the history, not the timestamp.** The head names only `ldes:sequencePath schema:position`. There is **no `ldes:timestampPath`**: a client would sort by time, which is wrong when timestamps run backwards. The timestamp is still in every member, so only the head has to change if this is revisited.
 - **There is no `ldes:versionOfPath`.** A member is a diff, not a full version of an object. Clients that keep only the latest version of each object would drop every changeset but the last one. The link to the graph is `cs:subjectOfChange` in each member instead. Talis meant it for one resource per changeset, we use it for the whole graph.
-- **`source` is not published.** The issue does not ask for it, kgg-django does not set it yet, and it could expose file paths. It can be added later as `dc:source`.
+- **`source` is not published.** The issue does not ask for it and it could expose file paths. It is only stored (see below) and can be published later as `dcterms:source`.
 
 **Pages.** Page *n* is `<stream_iri>?page=n` and holds the positions `(n - 1) * page_size + 1` to `n * page_size`.
 
@@ -48,6 +48,15 @@ The graph is meant to hold large amounts of data, so the stream must stay cheap 
 - **Members are applied in the order of `schema:position`,** first the removals, then the additions. Reading continues at the page with the last applied member, because older pages never change.
 - **Errors instead of a wrong graph.** `update()` raises `ValueError` before anything is applied if a position is missing or repeated, a member is incomplete, a page has no stream head (e.g. an empty answer), or a changeset does not fit the graph, such as removing a triple that is not there. The history holds only effective changesets (0003), so the last case is always an error.
 - **A replaced history is an error too,** e.g. after the data on the server was deleted. The reader compares the id of the last applied changeset with the one now at that position. Start again with a new `LdesReader` then. Not detected for certain: a history that is replaced while one `update()` is still loading its pages, if the changesets of both happen to fit together.
+
+**Storing the history** ([kgg-django#26](https://github.com/tpse2627-kgg/kgg-django/issues/26)). kgg-django keeps the history in the same format, as a named graph in the pyoxigraph store (0003). `member_triples()` in `kgg_core/ldes.py` describes one changeset for both, the published page and the store, and `read_history()` in `kgg_core/ldes_reader.py` reads the stored graph back. It differs from the published stream in four points:
+
+- **Fixed internal IRIs:** `urn:kgg:history` for the stream, which is also the name of the graph, and `urn:kgg:graph` for the current graph. The public address is only known from the request, so `ldes_page()` still gets it from the caller.
+- **No pages.** The stored stream has only its type, `ldes:sequencePath` and `tree:member`. The pages are built from the history in memory.
+- **`source` is stored** as `dcterms:source`.
+- **Empty changesets are stored** with id, author, time and source, so the id stays used. They have no `tree:member` and no `schema:position`, so they are not part of the stream.
+
+`read_history()` raises `ValueError` if a position is missing or repeated, because `ldes_page()` would otherwise give other positions than before, and if a statement belongs to no member, because that change would be missing.
 
 ## Consequences
 

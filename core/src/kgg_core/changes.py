@@ -128,8 +128,8 @@ class KnowledgeGraph:
         with self._lock:
             if changeset.id in self._ids:
                 raise ValueError(f"changeset {changeset.id} is already in the history")
-            # shortcut: store write and history append are not atomic, add a transaction
-            # when the pyoxigraph store and the database history need to stay in step.
+            # If the store fails, nothing is remembered here either. A store on disk
+            # writes the changeset to its history in the same transaction.
             effective = self.store.apply(changeset)
             self._ids.add(effective.id)
             if not effective.is_empty:
