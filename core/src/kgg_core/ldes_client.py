@@ -58,7 +58,8 @@ def _describe(changeset: Changeset) -> Iterator[str]:
         f"{changeset.timestamp.astimezone():%H:%M:%S} {changeset.author}: "
         f"{len(added)} added, {len(removed)} removed"
     )
-    lines = [f"  - {triple.n3()}" for triple in removed] + [f"  + {t.n3()}" for t in added]
+    lines = [f"  - {t.n3()}" for t in removed] + [f"  + {t.n3()}" for t in added]
+    lines = [line.replace("\n", "\\n") for line in lines]
     yield from islice(lines, MAX_LINES)
     if len(lines) > MAX_LINES:
         yield f"  ... and {len(lines) - MAX_LINES} more"
@@ -85,7 +86,7 @@ def main() -> None:
             if str(error) != problem:
                 problem = str(error)
                 print(f"cannot load the stream, trying again: {problem}", flush=True)
-        except ValueError as error:  # trying again does not help
+        except (ValueError, SyntaxError) as error:  # trying again does not help
             sys.exit(f"cannot follow the stream: {error}")
         time.sleep(SECONDS_BETWEEN_REQUESTS)
 
