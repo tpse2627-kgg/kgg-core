@@ -42,7 +42,7 @@ The graph is meant to hold large amounts of data, so the stream must stay cheap 
 
 **Errors.** A page past the last one raises `PageNotFoundError`, a `KeyError` (404 in the API). A `page` or `page_size` below 1 raises `ValueError` (400). `stream_iri` and `graph_iri` are checked like the IRIs of a triple (`TypeError`, `ValueError`), and `stream_iri` must not contain `?` or `#`, because the page IRIs are built from it.
 
-**Reading the stream back** ([#50](https://github.com/tpse2627-kgg/kgg-core/issues/50)). `kgg_core/ldes_reader.py` rebuilds the graph from the pages alone, without our history. `graph_from_ldes(fetch, page)` returns the graph as a `GraphStore`. `LdesReader(fetch, page)` keeps it up to date: `update()` applies what is new and returns it as changesets.
+**Reading the stream back** ([#50](https://github.com/tpse2627-kgg/kgg-core/issues/50)). `kgg_core/ldes_reader.py` rebuilds the graph from the pages alone, without our history. `graph_from_ldes(fetch, page)` returns the graph as a `GraphStore`. `LdesReader(fetch, page)` keeps it up to date: `update()` applies what is new and returns it as changesets. `python -m kgg_core.ldes_client <address>` uses it to follow a running server.
 
 - **The caller passes `fetch`,** a function that gets the address of a page and returns it as N-Triples. So the core needs no HTTP library, and `GET /ldes` has to offer N-Triples.
 - **Members are applied in the order of `schema:position`,** first the removals, then the additions. Reading continues at the page with the last applied member, because older pages never change.

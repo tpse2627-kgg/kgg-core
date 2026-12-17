@@ -50,6 +50,16 @@ All checks also run automatically on every pull request and on every push to `de
 
 Format your code with `ruff format .` before committing. The shared rules are in `core/pyproject.toml`, so everyone gets the same result.
 
+## Follow the LDES stream
+
+Start [kgg-django](https://github.com/tpse2627-kgg/kgg-django), then run this in a second terminal, in any environment with kgg-core:
+
+```
+python -m kgg_core.ldes_client http://127.0.0.1:8000/ldes
+```
+
+It builds the graph only from the stream and prints every new change until you stop it with Ctrl+C. The number of triples from the stream is shown next to the number from `GET /triples`, they should be equal. On Windows use `127.0.0.1`, because every request to `localhost` takes about 2 seconds longer.
+
 ## Branching
 
 We use [git-flow](https://nvie.com/posts/a-successful-git-branching-model/) (to be confirmed by the team):
