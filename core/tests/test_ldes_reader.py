@@ -471,8 +471,17 @@ def test_changeset_that_does_not_fit_while_continuing():
 
 @pytest.mark.parametrize(
     "before, after, page_size",
-    [(3, 5, 2), (3, 3, 2), (2, 5, 2), (3, 5, 10), (3, 1, 10), (3, 0, 10)],
-    ids=["longer", "same length", "after a full page", "one page", "shorter", "empty"],
+    [(3, 5, 2), (3, 3, 2), (2, 5, 2), (3, 1, 2), (3, 0, 2), (3, 5, 10), (3, 1, 10), (3, 0, 10)],
+    ids=[
+        "longer",
+        "same length",
+        "after a full page",
+        "page gone",
+        "empty, page gone",
+        "one page",
+        "shorter",
+        "empty",
+    ],
 )
 def test_history_was_replaced(before, after, page_size):
     server = Server(graph_with(before), page_size=page_size)
@@ -484,6 +493,25 @@ def test_history_was_replaced(before, after, page_size):
     with pytest.raises(ValueError, match="history of the stream was replaced"):
         reader.update()
     assert reader.position == before
+    assert triples(reader.store) == old
+
+
+def test_error_of_fetch_on_update_is_passed_on():
+    server = Server(graph_with(3))
+    down = False
+
+    def fetch(url):
+        if down:
+            raise ConnectionError("server is gone")
+        return server.fetch(url)
+
+    reader = LdesReader(fetch, STREAM)
+    reader.update()
+    old = triples(reader.store)
+    down = True
+    with pytest.raises(ConnectionError):
+        reader.update()
+    assert reader.position == 3
     assert triples(reader.store) == old
 
 
