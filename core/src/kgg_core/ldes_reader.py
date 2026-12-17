@@ -64,6 +64,7 @@ class LdesReader:
         self.store: GraphStore = InMemoryGraphStore()
         self.position = 0
         self._fetch = fetch
+        self._first = page
         # The page with the last applied member, and the id of that member.
         self._page = page
         self._last_id: uuid.UUID | None = None
@@ -84,14 +85,27 @@ class LdesReader:
                 replaced history only a new reader helps.
             SyntaxError: if a page is not valid N-Triples.
         """
+        page: str | None = self._page
+        try:
+            data = self._fetch(page)
+        except Exception:
+            if page == self._first:
+                raise
+            # A replaced history can be shorter, then this page is gone (404).
+            # Reading from the first page tells that apart from a real error.
+            page = self._first
+            data = self._fetch(page)
+
         members: list[tuple[int, Changeset, str]] = []
         seen: set[str] = set()
-        page: str | None = self._page
         while page is not None:
             if page in seen:
                 raise ValueError(f"the stream links back to page {page!r}")
             seen.add(page)
-            page_members, next_page = _read_page(self._fetch(page))
+            if data is None:
+                data = self._fetch(page)
+            page_members, next_page = _read_page(data)
+            data = None
             members += [(position, changeset, page) for position, changeset in page_members]
             page = next_page
 
