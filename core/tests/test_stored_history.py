@@ -131,3 +131,24 @@ def test_changes_outside_of_the_stream_raise():
     # A changeset with changes but without a position would silently drop out.
     with pytest.raises(ValueError, match="not a member"):
         read(stored((changeset([ALICE_NAME]), None)))
+
+
+def test_statement_without_a_changeset_raises():
+    # The member still has another change, so it does not look incomplete on its own.
+    cs = changeset([ALICE_NAME, ALICE_AGE])
+    g = stored((cs, 1), (changeset(), None))
+    g.remove((member_iri(cs), CS.addition, next(g.objects(member_iri(cs), CS.addition))))
+
+    with pytest.raises(ValueError, match="statement that belongs to no member"):
+        read(g)
+
+
+def test_statement_of_something_that_is_not_a_changeset_raises():
+    # Without its type and tree:member the second changeset is not read at all.
+    lost = changeset([ALICE_AGE])
+    g = stored((changeset([ALICE_NAME]), 1), (lost, 2))
+    g.remove((member_iri(lost), RDF.type, None))
+    g.remove((STREAM, TREE.member, member_iri(lost)))
+
+    with pytest.raises(ValueError, match="statement that belongs to no member"):
+        read(g)
