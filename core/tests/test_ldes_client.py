@@ -1,0 +1,109 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+from rdflib import URIRef
+
+from kgg_core import InMemoryGraphStore, KnowledgeGraph
+from kgg_core.ldes_client import new_lines, open_stream
+from kgg_core.testing import ALICE_AGE, ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, ALICE_NAME
+
+
+@pytest.fixture
+def server():
+    """A web server with GET /ldes and GET /triples, like kgg-django. ``graph`` is its graph."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path, _, page = self.path.partition("?page=")
+            if path == "/triples":
+                body = json.dumps([triple.n3() for triple in http.graph.store.triples()]).encode()
+            else:
+                stream = URIRef(http.next_host + path)
+                graph_iri = URIRef(http.address + "/triples")
+                body = http.graph.ldes_page(
+                    int(page), stream_iri=stream, graph_iri=graph_iri, page_size=2
+                ).serialize(format="nt", encoding="utf-8")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as http:
+        http.address = http.next_host = f"http://127.0.0.1:{http.server_port}"
+        http.graph = KnowledgeGraph(InMemoryGraphStore())
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        yield http
+        http.shutdown()
+
+
+def test_start_shows_both_numbers_but_not_every_old_change(server):
+    for triple in (ALICE_AGE, ALICE_NAME, ALICE_KNOWS_BOB):
+        server.graph.add([triple], author="alice")
+    stream = f"{server.address}/ldes"
+
+    lines = list(new_lines(open_stream(stream), stream, first=True))
+
+    assert lines == [
+        "read 3 changes",
+        "3 triples from the stream, 3 from GET /triples",
+    ]
+
+
+def test_add_update_and_delete_show_up_without_a_restart(server):
+    stream = f"{server.address}/ldes"
+    reader = open_stream(stream)
+    assert list(new_lines(reader, stream, first=True)) == [
+        "read 0 changes",
+        "0 triples from the stream, 0 from GET /triples",
+    ]
+
+    added = server.graph.add([ALICE_KNOWS_BOB], author="alice")
+    assert list(new_lines(reader, stream)) == [
+        f"{added.timestamp:%H:%M:%S} UTC, alice: 1 added, 0 removed",
+        f"  + {ALICE_KNOWS_BOB.n3()}",
+        "1 triples from the stream, 1 from GET /triples",
+    ]
+
+    server.graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, author="bob")
+    assert list(new_lines(reader, stream))[1:] == [
+        f"  - {ALICE_KNOWS_BOB.n3()}",
+        f"  + {ALICE_KNOWS_CAROL.n3()}",
+        "1 triples from the stream, 1 from GET /triples",
+    ]
+
+    server.graph.delete([ALICE_KNOWS_CAROL], author="alice")
+    assert list(new_lines(reader, stream))[1:] == [
+        f"  - {ALICE_KNOWS_CAROL.n3()}",
+        "0 triples from the stream, 0 from GET /triples",
+    ]
+
+    assert list(new_lines(reader, stream)) == []
+
+
+def test_large_change_is_cut_off(server):
+    stream = f"{server.address}/ldes"
+    reader = open_stream(stream)
+    people = [
+        type(ALICE_NAME)(URIRef(f"http://example.org/{i}"), ALICE_NAME.predicate, ALICE_NAME.object)
+        for i in range(25)
+    ]
+    server.graph.add(people, author="alice")
+
+    lines = list(new_lines(reader, stream))
+
+    assert sum(line.startswith("  + ") for line in lines) == 10
+    assert "  ... and 15 more" in lines
+
+
+def test_next_page_on_another_server_is_not_loaded(server):
+    for triple in (ALICE_AGE, ALICE_NAME):
+        server.graph.add([triple], author="alice")
+    server.next_host = "http://example.org"
+    stream = f"{server.address}/ldes"
+
+    with pytest.raises(ValueError, match="example.org"):
+        list(new_lines(open_stream(stream), stream, first=True))
