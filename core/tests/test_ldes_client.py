@@ -3,10 +3,10 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from rdflib import URIRef
+from rdflib import Literal, URIRef
 
-from kgg_core import InMemoryGraphStore, KnowledgeGraph
-from kgg_core.ldes_client import new_lines, open_stream
+from kgg_core import InMemoryGraphStore, KnowledgeGraph, Triple
+from kgg_core.ldes_client import main, new_lines, open_stream
 from kgg_core.testing import ALICE_AGE, ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, ALICE_NAME
 
 
@@ -88,7 +88,7 @@ def test_large_change_is_cut_off(server):
     stream = f"{server.address}/ldes"
     reader = open_stream(stream)
     people = [
-        type(ALICE_NAME)(URIRef(f"http://example.org/{i}"), ALICE_NAME.predicate, ALICE_NAME.object)
+        Triple(URIRef(f"http://example.org/{i}"), ALICE_NAME.predicate, ALICE_NAME.object)
         for i in range(25)
     ]
     server.graph.add(people, author="alice")
@@ -97,6 +97,27 @@ def test_large_change_is_cut_off(server):
 
     assert sum(line.startswith("  + ") for line in lines) == 10
     assert "  ... and 15 more" in lines
+
+
+def test_text_with_a_line_break_stays_on_one_line(server):
+    stream = f"{server.address}/ldes"
+    reader = open_stream(stream)
+    server.graph.add(
+        [Triple(ALICE_NAME.subject, ALICE_NAME.predicate, Literal("a\nb"))], author="alice"
+    )
+
+    lines = list(new_lines(reader, stream))
+
+    assert len(lines) == 3
+    assert not any("\n" in line for line in lines)
+
+
+def test_address_that_is_not_a_stream_stops_with_a_message(server, monkeypatch):
+    server.graph.add([ALICE_NAME], author="alice")
+    monkeypatch.setattr("sys.argv", ["ldes_client", f"{server.address}/triples"])
+
+    with pytest.raises(SystemExit, match="cannot follow the stream"):
+        main()
 
 
 def test_next_page_on_another_server_is_not_loaded(server):
