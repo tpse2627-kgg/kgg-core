@@ -56,7 +56,7 @@ The graph is meant to hold large amounts of data, so the stream must stay cheap 
 - **`source` is stored** as `dcterms:source`.
 - **Empty changesets are stored** with id, author, time and source, so the id stays used. They have no `tree:member` and no `schema:position`, so they are not part of the stream.
 
-`read_history()` raises `ValueError` if a position is missing or repeated, because `ldes_page()` would otherwise give other positions than before.
+`read_history()` raises `ValueError` if a position is missing or repeated, because `ldes_page()` would otherwise give other positions than before, and if a statement belongs to no member, because that change would be missing.
 
 ## Consequences
 

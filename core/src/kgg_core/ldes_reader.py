@@ -51,13 +51,11 @@ def read_history(graph: ox.Dataset) -> list[Changeset]:
     then the empty changesets. ``KnowledgeGraph`` takes the list as its history.
 
     Raises:
-        ValueError: if a position is missing or exists twice, or a changeset is
-            incomplete, or has changes but is not a member of the stream.
+        ValueError: if a position is missing or exists twice, a changeset is
+            incomplete or has changes but is not a member of the stream, or a
+            statement belongs to no member.
     """
-    members = [
-        _read_member(graph, quad.object)
-        for quad in graph.quads_for_predicate(ox.NamedNode(TREE.member))
-    ]
+    members = _read_members(graph)
     members.sort(key=lambda member: member[0])
     _check_positions([position for position, _ in members], 0)
     history = [changeset for _, changeset in members]
@@ -71,6 +69,7 @@ def read_history(graph: ox.Dataset) -> list[Changeset]:
     for changeset in empty:
         if not changeset.is_empty:
             raise ValueError(f"changeset {changeset.id} has changes but is not a member")
+    _check_statements(graph)
     return history + sorted(empty, key=lambda changeset: (changeset.timestamp, changeset.id))
 
 
@@ -184,14 +183,8 @@ def _read_page(data: bytes | str | IO[bytes]) -> tuple[list[tuple[int, Changeset
     if not any(_values(page, stream, TREE.view) for stream in _of_type(page, LDES.EventStream)):
         raise ValueError("not a page of an LDES stream: no ldes:EventStream with a tree:view")
 
-    members = []
-    statements = set(_of_type(page, RDF.Statement))
-    for quad in page.quads_for_predicate(ox.NamedNode(TREE.member)):
-        members.append(_read_member(page, quad.object))
-        for link in (CS.addition, CS.removal):
-            statements.difference_update(_values(page, quad.object, link))
-    if statements:
-        raise ValueError("a page has a statement that belongs to no member")
+    members = _read_members(page)
+    _check_statements(page)
 
     links = {quad.object.value for quad in page.quads_for_predicate(ox.NamedNode(TREE.node))}
     if len(links) > 1:
@@ -207,6 +200,21 @@ def _check_positions(positions: Iterable[int], last: int) -> None:
         if position != last + 1:
             raise ValueError(f"position {last + 1} is missing in the stream")
         last = position
+
+
+def _read_members(graph: ox.Dataset) -> list[tuple[int, Changeset]]:
+    members = graph.quads_for_predicate(ox.NamedNode(TREE.member))
+    return [_read_member(graph, quad.object) for quad in members]
+
+
+def _check_statements(graph: ox.Dataset) -> None:
+    """Check that every statement is a change of a member, or a change would be lost."""
+    statements = set(_of_type(graph, RDF.Statement))
+    for quad in graph.quads_for_predicate(ox.NamedNode(TREE.member)):
+        for link in (CS.addition, CS.removal):
+            statements.difference_update(_values(graph, quad.object, link))
+    if statements:
+        raise ValueError("there is a statement that belongs to no member")
 
 
 def _read_member(page: ox.Dataset, member: ox.NamedNode) -> tuple[int, Changeset]:
