@@ -63,7 +63,7 @@ def test_add_update_and_delete_show_up_without_a_restart(server):
 
     added = server.graph.add([ALICE_KNOWS_BOB], author="alice")
     assert list(new_lines(reader, stream)) == [
-        f"{added.timestamp:%H:%M:%S} UTC, alice: 1 added, 0 removed",
+        f"{added.timestamp.astimezone():%H:%M:%S} alice: 1 added, 0 removed",
         f"  + {ALICE_KNOWS_BOB.n3()}",
         "1 triples from the stream, 1 from GET /triples",
     ]
