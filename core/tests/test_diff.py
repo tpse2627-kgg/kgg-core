@@ -141,7 +141,7 @@ def test_start_after_end_is_rejected():
 
     with pytest.raises(ValueError, match="after end"):
         graph.diff(start=second.id, end=first.id)
-    with pytest.raises(ValueError, match="later than end"):
+    with pytest.raises(ValueError, match="after end"):
         graph.diff(start=T0 + timedelta(minutes=1), end=T0)
 
 
@@ -150,11 +150,37 @@ def test_start_after_end_is_rejected_for_an_id_and_a_timestamp():
     late = changeset_at(10, added=[ALICE_KNOWS_BOB])
     history = [early, late]
 
-    with pytest.raises(ValueError, match="later than end"):
+    with pytest.raises(ValueError, match="after end"):
         diff(history, start=late.id, end=T0 + timedelta(minutes=5))
-    with pytest.raises(ValueError, match="later than end"):
+    with pytest.raises(ValueError, match="after end"):
         diff(history, start=T0 + timedelta(minutes=10), end=early.id)
     assert diff(history, start=early.id, end=T0 + timedelta(minutes=10)).added == {ALICE_KNOWS_BOB}
+
+
+# --- timestamps that tie or go backwards (#63) --------------------------------
+
+
+def backwards_history():
+    """The example from #63: the clock was set back before the third change."""
+    return [
+        changeset_at(0, added=[ALICE_NAME]),
+        changeset_at(10, removed=[ALICE_NAME], added=[ALICE_AGE]),
+        changeset_at(5, removed=[ALICE_AGE], added=[ALICE_KNOWS_BOB]),
+    ]
+
+
+def test_timestamps_going_backwards_give_a_state_that_existed():
+    result = diff(backwards_history(), end=T0 + timedelta(minutes=7))
+
+    assert result.added == {ALICE_KNOWS_BOB}
+    assert result.removed == frozenset()
+
+
+def test_equal_timestamps_count_together():
+    history = [changeset_at(5, added=[ALICE_NAME]), changeset_at(5, added=[ALICE_KNOWS_BOB])]
+
+    assert diff(history, end=T0 + timedelta(minutes=5)).added == {ALICE_NAME, ALICE_KNOWS_BOB}
+    assert diff(history, start=T0 + timedelta(minutes=5)).is_empty
 
 
 def test_timestamp_without_timezone_is_rejected():
