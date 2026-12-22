@@ -116,6 +116,8 @@ def test_second_title_is_a_violation():
             value=None,
             rule=SH.MaxCountConstraintComponent,
             message=violations[0].message,
+            new=(title("Second"),),
+            existing=(CODD_TITLE,),
         )
     ]
     assert "More than 1 values" in violations[0].message
@@ -235,6 +237,61 @@ def test_the_check_does_not_change_the_graph():
     assert check(store, [title("Second")], [CODD_YEAR])
 
     assert set(store.triples()) == before
+
+
+# --- the triples that contradict each other ---------------------------------
+
+
+def conflicts(violations):
+    return [(v.new, v.existing) for v in violations]
+
+
+def test_new_year_contradicts_the_existing_one():
+    violations = check(dblp_store(), [year("2026")])
+    # One violation, not one for each of the two triples.
+    assert conflicts(violations) == [((year("2026"),), (CODD_YEAR,))]
+
+
+def test_two_new_titles_contradict_each_other():
+    store = dblp_store(without=[CODD_TITLE])
+    violations = check(store, [title("Two"), title("One")])
+    assert conflicts(violations) == [((title("One"), title("Two")), ())]
+
+
+def test_added_triple_that_was_already_there_is_existing():
+    violations = check(dblp_store(), [title("Second"), CODD_TITLE])
+    assert conflicts(violations) == [((title("Second"),), (CODD_TITLE,))]
+
+
+def test_removed_title_is_not_part_of_the_contradiction():
+    store = dblp_store(title("Second"))
+    violations = check(store, [title("Third")], [CODD_TITLE])
+    assert conflicts(violations) == [((title("Third"),), (title("Second"),))]
+
+
+def test_existing_titles_contradict_each_other_once_the_rule_applies():
+    is_article = Triple(CODD, RDF.type, DBLP.Article)
+    store = dblp_store(title("Second"), without=[is_article])
+    violations = check(store, [is_article])
+    assert conflicts(violations) == [((), (CODD_TITLE, title("Second")))]
+
+
+def test_violation_of_another_rule_has_no_contradicting_triples():
+    assert conflicts(check(dblp_store(), [year("abc")], [CODD_YEAR])) == [((), ())]
+
+
+@pytest.mark.parametrize(("limit", "values"), [(0, "a"), (2, "abc")])
+def test_too_many_values_without_a_limit_of_one_are_no_contradiction(tmp_path, limit, values):
+    shapes = write_shapes(
+        tmp_path,
+        "ex:S a sh:NodeShape ; sh:targetNode ex:a ;"
+        f" sh:property [ sh:path ex:p ; sh:maxCount {limit} ] .",
+    )
+    added = [Triple(EX.a, EX.p, EX[value]) for value in values]
+    violations = check(InMemoryGraphStore(), added, shapes=shapes)
+
+    assert summary(violations) == [(EX.a, EX.p, None, SH.MaxCountConstraintComponent)]
+    assert conflicts(violations) == [((), ())]
 
 
 # --- the result -------------------------------------------------------------
