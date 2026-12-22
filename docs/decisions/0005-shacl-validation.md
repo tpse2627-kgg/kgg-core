@@ -1,6 +1,6 @@
 # 0005: Validation against an ontology with SHACL
 
-**Status:** proposed · **Date:** 22.12.2026 · **Issue:** [#61](https://github.com/tpse2627-kgg/kgg-core/issues/61)
+**Status:** proposed · **Date:** 22.12.2026 · **Issues:** [#61](https://github.com/tpse2627-kgg/kgg-core/issues/61), [#62](https://github.com/tpse2627-kgg/kgg-core/issues/62)
 
 ## Context
 
@@ -17,6 +17,15 @@ Triples that violate the ontology should be rejected or marked for review. For t
 - **"Too many values" is returned again if the changeset adds one of the values.** SHACL reports two titles and three titles in the same way, so the comparison alone would hide a third title, or two titles that are replaced by two others. The other side of this: correcting one of two existing titles is reported as well, because the new title still conflicts with the other one. This works for `sh:maxCount` on a single predicate only.
 - **Limit: a rule that is already broken is not reported again.** If a subject already breaks a rule, breaking the same rule further with the same predicate and value looks the same to us. Examples: `sh:minCount 2` when the number of values goes from one to none, or `sh:class ex:B, ex:C` when the value already lacks one class and loses the other.
 - **The whole graph is checked, not only the subjects in the changeset.** A change can break a rule for another subject: if an author loses the type `dblp:Person`, an article that requires one becomes invalid.
+
+### When two triples contradict each other
+
+**Two triples contradict each other if they have the same subject and predicate but different objects, and the shapes allow only one value there (`sh:maxCount 1`).** Example: an article has the year 2025 and a new triple says 2026. This is our suggestion. The AG has not said yet when two triples contradict each other for him, so it holds until he says something else.
+
+- **The violation of `sh:maxCount` also returns these triples**, so that a reviewer can see them side by side: `new` has those that the changeset adds, `existing` those that are already in the graph. It stays one violation, however many triples there are. There is no second check, we only look up the values for the result we already have.
+- **`existing` is empty** if the contradicting triples are all in the same changeset. **`new` is empty** if the changeset only makes the rule apply, e.g. when it gives the type `dblp:Article` to something that already has two titles.
+- **A value that the changeset removes is not part of it.** So replacing the old value, as `PATCH` does, is no contradiction.
+- **Both are empty for every other violation**, also for `sh:maxCount 2` with three values: there are too many values, but no two of them contradict each other. The same holds for `sh:maxCount 1` on a path of several properties.
 
 ### Example shapes for dblp
 
@@ -37,7 +46,7 @@ Passing the OWL file itself as `shapes` finds nothing, because it contains no sh
 | adds one valid triple (one check) | 2.1 s |
 | adds a second title (two checks: after and before) | 4.4 s |
 
-Measured on 22.12.2026 with the code of this issue: `validate()` was called directly and timed with `time.perf_counter()`, including reading the shapes file and building the graphs. The graph was generated: 20,000 articles with 5 triples each (type, title, year, author, pages) in an `InMemoryGraphStore`, with the example shapes from above. Computer: Intel Core i9-13900H, 32 GB RAM, Windows 11, Python 3.12.6, pySHACL 0.40.2, rdflib 7.6.0.
+Measured on 22.12.2026 with the code of #61: `validate()` was called directly and timed with `time.perf_counter()`, including reading the shapes file and building the graphs. The graph was generated: 20,000 articles with 5 triples each (type, title, year, author, pages) in an `InMemoryGraphStore`, with the example shapes from above. Computer: Intel Core i9-13900H, 32 GB RAM, Windows 11, Python 3.12.6, pySHACL 0.40.2, rdflib 7.6.0.
 
 ## Consequences
 
