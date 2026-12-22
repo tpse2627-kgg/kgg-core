@@ -14,9 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pyshacl
-from rdflib import SH, Graph, URIRef
+from pyshacl.errors import ValidationFailure
+from rdflib import SH, Graph, Literal, URIRef
 
-from kgg_core.model import Changeset, Object, Triple
+from kgg_core.model import Changeset, Object, Triple, _check_object
 from kgg_core.store import GraphStore
 
 __all__ = ["Violation", "validate"]
@@ -53,18 +54,33 @@ def validate(
     no shapes, everything is valid. Violations that are already in the graph
     are left out. The store is only read.
 
+    If a subject already breaks a rule, breaking the same rule again with the
+    same predicate and value is not reported, e.g. when ``sh:minCount 2`` goes
+    from one value to none. Only ``sh:maxCount`` on one predicate is: it is
+    reported whenever the changeset adds one of the values.
+
     Checking and applying are two steps. Do both under the same lock, or
     another write can change the graph in between.
 
     Raises:
         OSError: if the shapes file cannot be read.
         SyntaxError: if it is not valid Turtle.
-        pyshacl.errors.ReportableRuntimeError: if a shape is malformed.
+        pyshacl.errors.ReportableRuntimeError: if a shape is malformed, or as
+            its subclass ``ValidationFailure`` if pySHACL cannot run a check.
+        re.error: if a ``sh:pattern`` is not a valid regular expression.
     """
     if shapes is None:
         return []
     # Parse once: blank nodes identify the shapes when both states are compared.
     shapes_graph = Graph().parse(data=shapes.read_bytes(), format="turtle")
+    # pySHACL would take the shapes from the data instead.
+    if not shapes_graph:
+        return []
+    # Give literals the form they have in a Triple, or 1.50 in a shape never matches.
+    for s, p, o in list(shapes_graph):
+        if isinstance(o, Literal):
+            shapes_graph.remove((s, p, o))
+            shapes_graph.add((s, p, _check_object(o)))
     before = set(store.triples())
     # shortcut: checks the whole graph, because a change can break a rule for another
     # subject. Limit it to the affected subjects when this gets too slow.
@@ -73,7 +89,8 @@ def validate(
         return []
     older = _violations(before, shapes_graph).keys()
     extended = {(t.subject, t.predicate) for t in changeset.added - before}
-    caused = [
+    # A set, because two shapes can give the same violation.
+    caused = {
         violation
         for key, violation in found.items()
         if key not in older
@@ -83,7 +100,7 @@ def validate(
             violation.rule == SH.MaxCountConstraintComponent
             and (violation.subject, violation.predicate) in extended
         )
-    ]
+    }
     return sorted(caused, key=str)
 
 
@@ -94,6 +111,9 @@ def _violations(triples: Iterable[Triple], shapes: Graph) -> dict[tuple, Violati
         graph.add(triple.as_tuple())
     # meta_shacl checks the shapes too, or a malformed one that matches nothing is ignored.
     _, report, _ = pyshacl.validate(graph, shacl_graph=shapes, meta_shacl=True)
+    # pySHACL returns this error instead of raising it.
+    if isinstance(report, ValidationFailure):
+        raise report
     result = {}
     for node in report.objects(None, SH.result):
         path = report.value(node, SH.resultPath)
