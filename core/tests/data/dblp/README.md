@@ -26,5 +26,3 @@ The filter leaves out blank nodes (identifiers and author signatures), because `
 **License:** dblp publishes its metadata under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), see the [announcement of the RDF data](https://blog.dblp.org/2022/03/02/dblp-in-rdf/) and the [license of the RDF dump](https://doi.org/10.4230/dblp.rdf.ntriples).
 
 **Vocabulary:** `dblp:Article`, `dblp:title` and `dblp:yearOfPublication` are defined in the [dblp ontology](https://dblp.org/rdf/schema.ttl).
-
-**Year pattern:** pySHACL 0.40 accepts `"abc"^^xsd:gYear`, although it is not a valid year. `shapes.ttl` therefore also checks the year with `sh:pattern "^[0-9]{4}$"`. That is stricter than `xsd:gYear`, which also allows a time zone, negative years and years with more than four digits.
