@@ -25,7 +25,7 @@ Triples that violate the ontology should be rejected or marked for review. For t
 - **The violation of `sh:maxCount` also returns these triples**, so that a reviewer can see them side by side: `new` has those that the changeset adds, `existing` those that are already in the graph. It stays one violation, however many triples there are. There is no second check, we only look up the values for the result we already have.
 - **`existing` is empty** if the contradicting triples are all in the same changeset. **`new` is empty** if the changeset only makes the rule apply, e.g. when it gives the type `dblp:Article` to something that already has two titles.
 - **A value that the changeset removes is not part of it.** So replacing the old value, as `PATCH` does, is no contradiction.
-- **Both are empty for every other violation**, also for `sh:maxCount 2` with three values: there are too many values, but no two of them contradict each other. The same holds for `sh:maxCount 1` on a path of several properties.
+- **Both are empty for every other violation**, also for `sh:maxCount 2` with three values: there are too many values, but no two of them contradict each other. The same holds for `sh:maxCount 1` on a path of several properties. **Limit:** they are also empty if `sh:maxCount 1` is in a nested shape (`sh:node`, `sh:and`), because SHACL then reports the outer rule. So put the limit directly on the shape that is checked.
 
 ### Example shapes for dblp
 

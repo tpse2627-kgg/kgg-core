@@ -41,7 +41,9 @@ class Violation:
 
     Triples contradict each other if they have the same subject and predicate
     but different objects, and the shape allows only one (``sh:maxCount 1``).
-    For any other violation ``new`` and ``existing`` are empty.
+    For any other violation ``new`` and ``existing`` are empty, also if the
+    limit is in a nested shape (``sh:node``, ``sh:and``), because SHACL then
+    reports the outer rule.
     """
 
     subject: Object
