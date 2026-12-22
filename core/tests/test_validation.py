@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from pyshacl.errors import ReportableRuntimeError
+from pyshacl.errors import ReportableRuntimeError, ValidationFailure
 from rdflib import RDF, RDFS, SH, XSD, Graph, Literal, Namespace, URIRef
 
 from kgg_core import Changeset, InMemoryGraphStore, Triple, Violation, validate
@@ -278,6 +278,17 @@ def test_message_of_the_shape_is_used(tmp_path):
     assert violation.message == "Nur ein Titel / Only one title"
 
 
+def test_two_shapes_with_the_same_rule_give_one_violation(tmp_path):
+    shapes = write_shapes(
+        tmp_path,
+        "ex:S a sh:NodeShape ; sh:targetNode ex:a ;"
+        " sh:property [ sh:path ex:p ; sh:maxCount 0 ] , [ sh:path ex:p ; sh:maxCount 0 ] .",
+    )
+    assert summary(check(InMemoryGraphStore(), [Triple(EX.a, EX.p, EX.b)], shapes=shapes)) == [
+        (EX.a, EX.p, None, SH.MaxCountConstraintComponent)
+    ]
+
+
 # --- the shapes file --------------------------------------------------------
 
 
@@ -305,3 +316,37 @@ def test_malformed_shape_raises_even_if_it_matches_nothing(tmp_path):
     )
     with pytest.raises(ReportableRuntimeError):
         check(dblp_store(), shapes=shapes)
+
+
+@pytest.mark.parametrize(
+    ("rule", "value"),
+    [
+        ("sh:in ( 1.50 )", Literal("1.50", datatype=XSD.decimal)),
+        ('sh:hasValue "x"^^<http://www.w3.org/2001/XMLSchema#string>', Literal("x")),
+    ],
+)
+def test_literals_in_shapes_match_the_same_literals_in_triples(tmp_path, rule, value):
+    shapes = write_shapes(
+        tmp_path,
+        f"ex:S a sh:NodeShape ; sh:targetClass ex:C ; sh:property [ sh:path ex:p ; {rule} ] .",
+    )
+    added = [Triple(EX.a, RDF.type, EX.C), Triple(EX.a, EX.p, value)]
+
+    assert check(InMemoryGraphStore(), added, shapes=shapes) == []
+
+
+def test_shapes_in_the_graph_are_not_used(tmp_path):
+    malformed = [Triple(EX.S, RDF.type, SH.NodeShape), Triple(EX.S, SH.property, EX.no_path)]
+    store = InMemoryGraphStore([*malformed, Triple(EX.S, SH.targetNode, EX.a)])
+
+    assert check(store, [Triple(EX.a, EX.p, EX.b)], shapes=write_shapes(tmp_path, "")) == []
+
+
+def test_check_that_pyshacl_cannot_run_raises(tmp_path):
+    shapes = write_shapes(
+        tmp_path,
+        "ex:S a sh:NodeShape ; sh:targetNode ex:a ; sh:sparql [ sh:select"
+        ' "SELECT $this WHERE { $this ?p ?o MINUS { $this ex:q ?o } }" ] .',
+    )
+    with pytest.raises(ValidationFailure):
+        check(InMemoryGraphStore(), [Triple(EX.a, EX.p, EX.b)], shapes=shapes)
