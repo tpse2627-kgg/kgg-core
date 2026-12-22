@@ -305,9 +305,10 @@ def test_path_that_is_not_one_predicate_gives_no_predicate(tmp_path):
     )
     first, second = (Triple(s, EX["in"], EX.journal) for s in (EX.a, EX.b))
 
-    assert summary(check(InMemoryGraphStore([first]), [second], shapes=shapes)) == [
-        (EX.journal, None, None, SH.MaxCountConstraintComponent)
-    ]
+    violations = check(InMemoryGraphStore([first]), [second], shapes=shapes)
+
+    assert summary(violations) == [(EX.journal, None, None, SH.MaxCountConstraintComponent)]
+    assert conflicts(violations) == [((), ())]
 
 
 def test_nested_shape_gives_one_violation(tmp_path):
