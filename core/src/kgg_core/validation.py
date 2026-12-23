@@ -36,6 +36,14 @@ class Violation:
         rule: The kind of rule as SHACL names it, e.g.
             ``sh:MaxCountConstraintComponent``.
         message: The explanation, from the shape if it has a ``sh:message``.
+        new: The contradicting triples that the changeset adds.
+        existing: The contradicting triples that are already in the graph.
+
+    Triples contradict each other if they have the same subject and predicate
+    but different objects, and the shape allows only one (``sh:maxCount 1``).
+    For any other violation ``new`` and ``existing`` are empty, also if the
+    limit is in a nested shape (``sh:node``, ``sh:and``), because SHACL then
+    reports the outer rule.
     """
 
     subject: Object
@@ -43,6 +51,8 @@ class Violation:
     value: Object | None
     rule: URIRef
     message: str
+    new: tuple[Triple, ...] = ()
+    existing: tuple[Triple, ...] = ()
 
 
 def validate(
@@ -84,10 +94,10 @@ def validate(
     before = set(store.triples())
     # shortcut: checks the whole graph, because a change can break a rule for another
     # subject. Limit it to the affected subjects when this gets too slow.
-    found = _violations((before - changeset.removed) | changeset.added, shapes_graph)
+    found = _violations((before - changeset.removed) | changeset.added, shapes_graph, before)
     if not found:
         return []
-    older = _violations(before, shapes_graph).keys()
+    older = _violations(before, shapes_graph, before).keys()
     extended = {(t.subject, t.predicate) for t in changeset.added - before}
     # A set, because two shapes can give the same violation.
     caused = {
@@ -104,8 +114,13 @@ def validate(
     return sorted(caused, key=str)
 
 
-def _violations(triples: Iterable[Triple], shapes: Graph) -> dict[tuple, Violation]:
-    """Return all violations in *triples*, by what identifies them in another state."""
+def _violations(
+    triples: Iterable[Triple], shapes: Graph, before: set[Triple]
+) -> dict[tuple, Violation]:
+    """Return all violations in *triples*, by what identifies them in another state.
+
+    Contradicting triples count as existing if they are in *before*.
+    """
     graph = Graph()
     for triple in triples:
         graph.add(triple.as_tuple())
@@ -116,15 +131,27 @@ def _violations(triples: Iterable[Triple], shapes: Graph) -> dict[tuple, Violati
         raise report
     result = {}
     for node in report.objects(None, SH.result):
+        shape = report.value(node, SH.sourceShape)
+        subject = report.value(node, SH.focusNode)
         path = report.value(node, SH.resultPath)
+        rule = report.value(node, SH.sourceConstraintComponent)
+        values = []
+        if (
+            rule == SH.MaxCountConstraintComponent
+            and isinstance(path, URIRef)
+            and (shape, SH.maxCount, Literal(1)) in shapes
+        ):
+            values = sorted((Triple(subject, path, o) for o in graph[subject:path]), key=str)
         v = Violation(
-            subject=report.value(node, SH.focusNode),
+            subject=subject,
             predicate=path if isinstance(path, URIRef) else None,
             value=report.value(node, SH.value),
-            rule=report.value(node, SH.sourceConstraintComponent),
+            rule=rule,
             message=" / ".join(sorted(report.objects(node, SH.resultMessage))),
+            new=tuple(t for t in values if t not in before),
+            existing=tuple(t for t in values if t in before),
         )
-        # The message is left out, because it can differ between the two states.
-        key = (report.value(node, SH.sourceShape), v.subject, v.predicate, v.value, v.rule)
+        # The message and the triples are left out, because they can differ between the two states.
+        key = (shape, v.subject, v.predicate, v.value, v.rule)
         result[key] = v
     return result
