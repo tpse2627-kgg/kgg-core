@@ -116,3 +116,75 @@ def test_revert_needs_a_changeset_id():
 
     with pytest.raises(TypeError, match="must be a UUID"):
         graph.revert(datetime.now(UTC), author="alice")
+
+
+# --- rollback ---------------------------------------------------------------
+
+
+def three_changes():
+    graph = make_graph()
+    first = graph.add([ALICE_KNOWS_BOB], author="alice")
+    second = graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, author="alice")
+    third = graph.add([ALICE_NAME, BOB_KNOWS_CAROL], author="alice")
+    return graph, first, second, third
+
+
+def test_rollback_to_a_changeset_brings_back_its_state():
+    graph, first, _, _ = three_changes()
+
+    cs = graph.rollback(first.id, author="bob", source="undo")
+
+    assert set(graph.store.triples()) == {ALICE_KNOWS_BOB}
+    assert cs.added == {ALICE_KNOWS_BOB}
+    assert cs.removed == {ALICE_KNOWS_CAROL, ALICE_NAME, BOB_KNOWS_CAROL}
+    assert (cs.author, cs.source) == ("bob", "undo")
+
+
+def test_rollback_keeps_the_history_and_adds_one_changeset():
+    graph, first, second, third = three_changes()
+
+    cs = graph.rollback(first.id, author="alice")
+
+    assert graph.history == (first, second, third, cs)
+
+
+def test_rollback_gives_the_same_graph_as_replay():
+    graph, first, second, _ = three_changes()
+    at_time = second.timestamp
+
+    for point in (first.id, second.id, at_time):
+        expected = set(graph.replay(point).triples())
+        graph.rollback(point, author="alice")
+        assert set(graph.store.triples()) == expected
+
+
+def test_rollback_to_the_latest_changeset_changes_nothing():
+    graph, _, _, third = three_changes()
+    history = graph.history
+
+    cs = graph.rollback(third.id, author="alice")
+
+    assert cs.is_empty
+    assert graph.history == history
+
+
+def test_rollback_to_an_unknown_id_is_not_found():
+    graph, _, _, _ = three_changes()
+
+    with pytest.raises(ChangesetNotFoundError):
+        graph.rollback(uuid.uuid4(), author="alice")
+
+
+@pytest.mark.parametrize("to", [None, "yesterday"])
+def test_rollback_needs_a_changeset_id_or_a_time(to):
+    graph, _, _, _ = three_changes()
+
+    with pytest.raises(TypeError, match="changeset id or a datetime"):
+        graph.rollback(to, author="alice")
+
+
+def test_rollback_to_a_time_without_timezone_raises():
+    graph, _, _, _ = three_changes()
+
+    with pytest.raises(ValueError, match="timezone"):
+        graph.rollback(datetime(2026, 1, 1), author="alice")
