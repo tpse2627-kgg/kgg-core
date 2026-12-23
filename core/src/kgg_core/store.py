@@ -2,7 +2,7 @@
 
 kgg-core only talks to :class:`GraphStore`. :class:`InMemoryGraphStore` is the
 reference implementation used in tests. kgg-django implements the same
-interface with pyoxigraph for data on disk. Both are checked by the shared
+interface with Fuseki for data on disk. Both are checked by the shared
 contract tests in :mod:`kgg_core.testing`.
 
 See ``docs/decisions/0002-graph-store-interface.md`` for the reasoning.

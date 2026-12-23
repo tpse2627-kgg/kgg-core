@@ -10,76 +10,93 @@ See ``docs/decisions/0001-triple-and-changeset-model.md`` for the reasoning.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import lru_cache
 
-import pyoxigraph as ox
 from rdflib import XSD, Literal, URIRef
+
+from kgg_core.literals import canonical
 
 __all__ = ["Changeset", "Object", "Triple"]
 
 Object = URIRef | Literal
 """The terms allowed in the object position of a triple."""
 
-# rdflib accepts invalid IRIs and language tags with at most a warning, but
-# pyoxigraph rejects them. Checking with pyoxigraph itself means every store
-# accepts exactly what the pyoxigraph store can hold.
+# rdflib accepts invalid IRIs and language tags with at most a warning. Fuseki takes even
+# more of them, but changes some, e.g. it removes ".." from a path. So only terms that
+# Fuseki gives back as they are pass these checks.
+_CHAR = (
+    r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@"
+    r"\xa0-\ud7ff\ue000-\ufdcf\ufdf0-\ufffd\U00010000-\U0010ffff]|%[0-9A-Fa-f]{2})"
+)
+_IRI = re.compile(
+    r"(?!(?i:https?):(?!//[^/?#]))"  # http and https need a host
+    r"[A-Za-z][A-Za-z0-9+.\-]*:"
+    rf"(?://(?:{_CHAR}*@)?\[[0-9A-Fa-f:.]+\](?::[0-9]*)?(?=[/?#]|\Z))?"  # an IPv6 address
+    rf"(?:{_CHAR}|[/?])*(?:#(?:{_CHAR}|[/?])*)?"
+)
+_PATH = re.compile(r"[^:]*:(?://[^/?#]*)?([^?#]*)")
+
+# A language tag as in BCP 47, without the few irregular ones like "i-klingon".
+_LANGUAGE = re.compile(
+    r"(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4,8})"
+    r"(?P<script>-[a-z]{4})?(?P<region>-(?:[a-z]{2}|[0-9]{3}))?"
+    r"(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*(?:-[0-9a-wy-z](?:-[a-z0-9]{2,8})+)*"
+    r"(?:-x(?:-[a-z0-9]{1,8})+)?|x(?:-[a-z0-9]{1,8})+"
+)
 
 
 def _check_iri(term: object, position: str) -> None:
     if not isinstance(term, URIRef):
         raise TypeError(f"{position} must be a URIRef, got {type(term).__name__}: {term!r}")
-    try:
-        ox.NamedNode(str(term))
-    except ValueError as error:
-        message = f"{position} is not a valid absolute IRI: {str(term)!r} ({error})"
-        raise ValueError(message) from None
+    if not _IRI.fullmatch(term):
+        raise ValueError(f"{position} is not a valid absolute IRI: {str(term)!r}")
+    path = _PATH.match(term)[1]
+    if path.endswith("//") or not {".", ".."}.isdisjoint(path.split("/")):
+        raise ValueError(
+            f"the path of the {position} must not have '.' or '..' or end with '//': {str(term)!r}"
+        )
 
 
-@lru_cache(maxsize=4096)
-def _canonical(lexical: str, datatype: str) -> str:
-    """Return the lexical form pyoxigraph stores for a typed literal.
-
-    pyoxigraph only canonicalises when it stores a literal ("1.50"^^xsd:decimal
-    becomes "1.5"), so the literal goes through a small in-memory store. The
-    cache saves that for values that come up again, e.g. from query results.
-    """
-    store = ox.Store()
-    node = ox.NamedNode("urn:kgg:canonical")
-    store.add(ox.Quad(node, node, ox.Literal(lexical, datatype=ox.NamedNode(datatype))))
-    return next(iter(store)).object.value
+def _language(tag: str) -> str:
+    """Return *tag* as Fuseki stores it: ``en-US``, ``zh-Hant-TW``."""
+    tag = tag.lower()
+    match = _LANGUAGE.fullmatch(tag)
+    if not match:
+        raise ValueError(f"{tag!r} is not a valid language tag")
+    for name, change in (("script", str.title), ("region", str.upper)):
+        start, end = match.span(name)  # (-1, -1) if the tag has none
+        tag = tag[: max(start, 0)] + change(match[name] or "") + tag[max(end, 0) :]
+    return tag
 
 
 def _check_object(term: object) -> Object:
-    """Check an object term and return it, with ``xsd:string`` made a plain literal."""
+    """Check an object term and return it in the form Fuseki stores.
+
+    So the history shows what the store holds. ``xsd:string`` becomes a plain literal.
+    """
     if isinstance(term, URIRef):
         _check_iri(term, "object")
         return term
     if not isinstance(term, Literal):
         kind = type(term).__name__
         raise TypeError(f"object must be a URIRef or Literal, got {kind}: {term!r}")
-    if term.datatype == XSD.string:
-        term = Literal(str(term))
-    if term.datatype is not None:
+    if term.datatype is not None and term.datatype != XSD.string:
         _check_iri(term.datatype, "object datatype")
     try:
-        # Catches invalid language tags and text pyoxigraph cannot encode,
-        # e.g. a lone surrogate from json.loads('"\ud800"').
-        ox.Literal(str(term), language=term.language)
+        str(term).encode()  # fails for a lone surrogate, e.g. from json.loads('"\\ud800"')
+        if term.language is not None:
+            return Literal(str(term), lang=_language(term.language))
+        if term.datatype is None or term.datatype == XSD.string:
+            return Literal(str(term))
+        # normalize=False, or rdflib turns "10.0e0"^^xsd:double back into "10.0".
+        text = canonical(str(term), str(term.datatype))
+        return Literal(text, datatype=term.datatype, normalize=False)
     except ValueError as error:
         raise ValueError(f"object is not a valid literal: {term!r} ({error})") from None
-    # Take the form pyoxigraph stores, so the history shows what the store holds.
-    if term.datatype is not None:
-        lexical = _canonical(str(term), str(term.datatype))
-        if lexical != str(term):
-            # normalize=False, or rdflib turns "10"^^xsd:double back into "10.0".
-            return Literal(lexical, datatype=term.datatype, normalize=False)
-    elif term.language is not None and term.language != term.language.lower():
-        return Literal(str(term), lang=term.language.lower())
-    return term
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,14 +115,16 @@ class Triple:
 
     A literal typed ``xsd:string`` is stored as a plain literal, since RDF 1.1
     treats ``"x"^^xsd:string`` and ``"x"`` as the same value but rdflib does
-    not. This keeps the in-memory store and pyoxigraph consistent.
-    Other typed literals and language tags get the form pyoxigraph stores, so
-    ``"1.50"^^xsd:decimal`` becomes ``"1.5"`` and ``@en-US`` becomes ``@en-us``.
+    not. This keeps the in-memory store and Fuseki consistent.
+    Other typed literals and language tags get the form Fuseki stores, so
+    ``"1.50"^^xsd:decimal`` becomes ``"1.5"`` and ``@en-us`` becomes ``@en-US``.
 
     Raises:
         TypeError: if a term has the wrong type.
         ValueError: if an IRI, including a literal's datatype, is not a valid
-            absolute IRI, or a language tag is not valid BCP 47.
+            absolute IRI, or a literal has a language tag that is not valid BCP 47.
+            Also for the few valid terms that Fuseki would change into others, e.g.
+            an IRI with ``..`` in its path.
     """
 
     subject: URIRef
@@ -119,7 +138,7 @@ class Triple:
 
     def __reduce__(self):
         # Rebuild copies and pickles through __post_init__: rdflib's own pickling
-        # drops normalize=False, so "10"^^xsd:double would come back as "10.0".
+        # drops normalize=False, so "10.0e0"^^xsd:double would come back as "10.0".
         return (type(self), self.as_tuple())
 
     @classmethod

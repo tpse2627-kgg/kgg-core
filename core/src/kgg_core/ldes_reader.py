@@ -6,8 +6,7 @@ use only the pages of the stream, never our own history. :func:`read_history`
 reads the history that a store keeps in the same form.
 
 The caller passes a function that loads one page, so the core needs no HTTP
-library. The pages are read with pyoxigraph, because rdflib fails on IRIs with
-a non-breaking space.
+library.
 
 See ``docs/decisions/0004-ldes-event-stream.md`` for the reasoning.
 """
@@ -16,16 +15,17 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable
-from contextlib import closing, nullcontext
+from contextlib import closing
 from datetime import datetime
 from typing import IO
 
-import pyoxigraph as ox
-from rdflib import RDF, Literal, URIRef
+from rdflib import RDF, BNode, Graph, URIRef
 from rdflib.namespace import DCTERMS, SDO
+from rdflib.term import Node
 
 from kgg_core.ldes import CS, LDES, TREE
 from kgg_core.model import Changeset, Triple
+from kgg_core.ntriples import parse_ntriples
 from kgg_core.store import GraphStore, InMemoryGraphStore
 
 __all__ = ["LdesReader", "graph_from_ldes", "read_history"]
@@ -44,7 +44,7 @@ def graph_from_ldes(fetch: FetchPage, page: str) -> GraphStore:
     return reader.store
 
 
-def read_history(graph: ox.Dataset) -> list[Changeset]:
+def read_history(graph: Graph) -> list[Changeset]:
     """Return the history a store wrote with :func:`~kgg_core.ldes.member_triples`.
 
     The members of the stream come first, in the order of ``schema:position``,
@@ -64,7 +64,7 @@ def read_history(graph: ox.Dataset) -> list[Changeset]:
     empty = [
         _read_changeset(graph, node)
         for node in _of_type(graph, CS.ChangeSet)
-        if uuid.UUID(node.value) not in listed
+        if uuid.UUID(node) not in listed
     ]
     for changeset in empty:
         if not changeset.is_empty:
@@ -191,8 +191,12 @@ class LdesReader:
 def _read_page(data: bytes | str | IO[bytes]) -> tuple[list[tuple[int, Changeset]], str | None]:
     """Return the members of one page with their positions, and the next page."""
     # One dataset per page: blank node labels are only unique inside a page.
-    with nullcontext() if isinstance(data, bytes | str) else closing(data):
-        page = ox.Dataset(ox.parse(data, format=ox.RdfFormat.N_TRIPLES))
+    if not isinstance(data, bytes | str):
+        with closing(data):
+            data = data.read()
+    page = Graph()
+    for triple in parse_ntriples(data):
+        page.add(triple)
     # An empty or foreign page would otherwise look like the end of the stream.
     if not any(_values(page, stream, TREE.view) for stream in _of_type(page, LDES.EventStream)):
         raise ValueError("not a page of an LDES stream: no ldes:EventStream with a tree:view")
@@ -200,7 +204,7 @@ def _read_page(data: bytes | str | IO[bytes]) -> tuple[list[tuple[int, Changeset
     members = _read_members(page)
     _check_statements(page)
 
-    links = {quad.object.value for quad in page.quads_for_predicate(ox.NamedNode(TREE.node))}
+    links = {str(link) for link in page.objects(None, TREE.node)}
     if len(links) > 1:
         raise ValueError(f"a page links to more than one next page: {sorted(links)}")
     return members, next(iter(links), None)
@@ -216,23 +220,22 @@ def _check_positions(positions: Iterable[int], last: int) -> None:
         last = position
 
 
-def _read_members(graph: ox.Dataset) -> list[tuple[int, Changeset]]:
-    members = graph.quads_for_predicate(ox.NamedNode(TREE.member))
-    return [_read_member(graph, quad.object) for quad in members]
+def _read_members(graph: Graph) -> list[tuple[int, Changeset]]:
+    return [_read_member(graph, member) for member in graph.objects(None, TREE.member)]
 
 
-def _check_statements(graph: ox.Dataset) -> None:
+def _check_statements(graph: Graph) -> None:
     """Check that every statement is a change of a member, or a change would be lost."""
     statements = set(_of_type(graph, RDF.Statement))
-    for quad in graph.quads_for_predicate(ox.NamedNode(TREE.member)):
+    for member in graph.objects(None, TREE.member):
         for link in (CS.addition, CS.removal):
-            statements.difference_update(_values(graph, quad.object, link))
+            statements.difference_update(_values(graph, member, link))
     if statements:
         raise ValueError("there is a statement that belongs to no member")
 
 
-def _read_member(page: ox.Dataset, member: ox.NamedNode) -> tuple[int, Changeset]:
-    position = int(_value(page, member, SDO.position).value)
+def _read_member(page: Graph, member: Node) -> tuple[int, Changeset]:
+    position = int(str(_value(page, member, SDO.position)))
     if position < 1:
         raise ValueError(f"position must be at least 1, got {position}")
     changeset = _read_changeset(page, member)
@@ -241,49 +244,41 @@ def _read_member(page: ox.Dataset, member: ox.NamedNode) -> tuple[int, Changeset
     return position, changeset
 
 
-def _read_changeset(page: ox.Dataset, member: ox.NamedNode) -> Changeset:
+def _read_changeset(page: Graph, member: Node) -> Changeset:
     # Only a store keeps the source, the published stream does not have it.
     source = _values(page, member, DCTERMS.source)
     return Changeset(
-        id=uuid.UUID(member.value),
+        id=uuid.UUID(member),
         added=_read_statements(page, member, CS.addition),
         removed=_read_statements(page, member, CS.removal),
-        author=_value(page, member, CS.creatorName).value,
-        timestamp=datetime.fromisoformat(_value(page, member, CS.createdDate).value),
-        source=source[0].value if source else None,
+        author=str(_value(page, member, CS.creatorName)),
+        timestamp=datetime.fromisoformat(str(_value(page, member, CS.createdDate))),
+        source=str(source[0]) if source else None,
     )
 
 
-def _read_statements(page: ox.Dataset, member: ox.NamedNode, link: URIRef) -> list[Triple]:
+def _read_statements(page: Graph, member: Node, link: URIRef) -> list[Triple]:
     return [
         Triple(*(_term(_value(page, node, p)) for p in (RDF.subject, RDF.predicate, RDF.object)))
         for node in _values(page, member, link)
     ]
 
 
-def _of_type(page: ox.Dataset, rdf_type: URIRef) -> list:
-    wanted = ox.NamedNode(RDF.type)
-    quads = page.quads_for_object(ox.NamedNode(rdf_type))
-    return [quad.subject for quad in quads if quad.predicate == wanted]
+def _of_type(page: Graph, rdf_type: URIRef) -> list[Node]:
+    return list(page.subjects(RDF.type, rdf_type))
 
 
-def _values(page: ox.Dataset, node: ox.NamedNode | ox.BlankNode, predicate: URIRef) -> list:
-    wanted = ox.NamedNode(predicate)
-    return [quad.object for quad in page.quads_for_subject(node) if quad.predicate == wanted]
+def _values(page: Graph, node: Node, predicate: URIRef) -> list[Node]:
+    return list(page.objects(node, predicate))
 
 
-def _value(page: ox.Dataset, node: ox.NamedNode | ox.BlankNode, predicate: URIRef):
+def _value(page: Graph, node: Node, predicate: URIRef) -> Node:
     values = _values(page, node, predicate)
     if len(values) != 1:
         raise ValueError(f"{node} must have exactly one <{predicate}>, got {len(values)}")
     return values[0]
 
 
-def _term(term: ox.NamedNode | ox.BlankNode | ox.Literal) -> URIRef | Literal:
-    """Turn a pyoxigraph term into the rdflib term; ``Triple`` checks it."""
-    if not isinstance(term, ox.Literal):
-        return URIRef(term.value)
-    if term.language is not None:
-        return Literal(term.value, lang=term.language)
-    # normalize=False, or rdflib turns "2026-12-18Z"^^xsd:date into "2026-12-18".
-    return Literal(term.value, datatype=URIRef(term.datatype.value), normalize=False)
+def _term(term: Node) -> Node:
+    """Give a blank node to ``Triple`` as an IRI, so it is a ``ValueError`` like a bad IRI."""
+    return URIRef(term) if isinstance(term, BNode) else term

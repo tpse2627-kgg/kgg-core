@@ -3,7 +3,6 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import pyoxigraph as ox
 import pytest
 from rdflib import RDF, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.compare import isomorphic
@@ -37,11 +36,6 @@ def stored(*numbered):
         if position is not None:
             g.add((STREAM, TREE.member, member_iri(cs)))
     return g
-
-
-def read(g):
-    quads = ox.parse(g.serialize(format="nt"), format=ox.RdfFormat.N_TRIPLES)
-    return read_history(ox.Dataset(quads))
 
 
 # --- writing ----------------------------------------------------------
@@ -82,13 +76,13 @@ def test_empty_changeset_is_stored_without_a_position():
 
 
 def test_nothing_stored_gives_an_empty_history():
-    assert read(Graph()) == []
+    assert read_history(Graph()) == []
 
 
 def test_history_loads_back_equal():
     first = changeset([ALICE_KNOWS_BOB, ALICE_NAME], source="api")
     second = changeset([ALICE_AGE], [ALICE_NAME], author='a "b"\nc\r\\')
-    assert read(stored((first, 1), (second, 2))) == [first, second]
+    assert read_history(stored((first, 1), (second, 2))) == [first, second]
 
 
 def test_history_is_ordered_by_position_not_by_text_or_timestamp():
@@ -98,20 +92,20 @@ def test_history_is_ordered_by_position_not_by_text_or_timestamp():
     ]
     numbered = list(enumerate(changesets, start=1))
     g = stored(*((cs, position) for position, cs in reversed(numbered)))
-    assert read(g) == changesets
+    assert read_history(g) == changesets
 
 
 def test_empty_changesets_are_returned_after_the_members():
     member = changeset([ALICE_NAME])
     late = changeset(timestamp=T0 + timedelta(seconds=2), source="api")
     early = changeset(timestamp=T0 + timedelta(seconds=1))
-    assert read(stored((late, None), (early, None), (member, 1))) == [member, early, late]
+    assert read_history(stored((late, None), (early, None), (member, 1))) == [member, early, late]
 
 
 @pytest.mark.parametrize("microsecond", [0, 1, 500000, 999999])
 def test_timestamps_load_back_equal(microsecond):
     cs = changeset([ALICE_NAME], timestamp=T0.replace(microsecond=microsecond))
-    assert read(stored((cs, 1))) == [cs]
+    assert read_history(stored((cs, 1))) == [cs]
 
 
 # --- errors instead of a wrong history --------------------------------
@@ -124,13 +118,13 @@ def test_timestamps_load_back_equal(microsecond):
 def test_gaps_and_repeated_positions_raise(positions, message):
     changesets = [changeset([Triple(ALICE, NAME, Literal(i))]) for i in range(len(positions))]
     with pytest.raises(ValueError, match=message):
-        read(stored(*zip(changesets, positions, strict=True)))
+        read_history(stored(*zip(changesets, positions, strict=True)))
 
 
 def test_changes_outside_of_the_stream_raise():
     # A changeset with changes but without a position would silently drop out.
     with pytest.raises(ValueError, match="not a member"):
-        read(stored((changeset([ALICE_NAME]), None)))
+        read_history(stored((changeset([ALICE_NAME]), None)))
 
 
 def test_statement_without_a_changeset_raises():
@@ -140,7 +134,7 @@ def test_statement_without_a_changeset_raises():
     g.remove((member_iri(cs), CS.addition, next(g.objects(member_iri(cs), CS.addition))))
 
     with pytest.raises(ValueError, match="statement that belongs to no member"):
-        read(g)
+        read_history(g)
 
 
 def test_statement_of_something_that_is_not_a_changeset_raises():
@@ -151,4 +145,4 @@ def test_statement_of_something_that_is_not_a_changeset_raises():
     g.remove((STREAM, TREE.member, member_iri(lost)))
 
     with pytest.raises(ValueError, match="statement that belongs to no member"):
-        read(g)
+        read_history(g)

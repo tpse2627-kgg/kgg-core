@@ -1,5 +1,6 @@
 import copy
 import pickle
+import time
 import uuid
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
@@ -74,6 +75,35 @@ def test_triple_rejects_invalid_iris(iri):
         Triple(URIRef(iri), KNOWS, BOB)
     with pytest.raises(ValueError):
         Triple(ALICE, KNOWS, URIRef(iri))
+
+
+@pytest.mark.parametrize(
+    "iri",
+    ["http://example.org/%zz", "http://[bad", "http://", "http:a", "http://example.org/a#b#c"],
+)
+def test_triple_rejects_malformed_iris(iri):
+    with pytest.raises(ValueError, match="not a valid absolute IRI"):
+        Triple(URIRef(iri), KNOWS, BOB)
+
+
+@pytest.mark.parametrize("path", ["a/../b", "./a", "a/..", "a//"])
+def test_triple_rejects_iris_that_fuseki_would_change(path):
+    with pytest.raises(ValueError, match="path of the subject"):
+        Triple(URIRef(EX + path), KNOWS, BOB)
+
+
+@pytest.mark.parametrize(
+    "iri",
+    [
+        "http://example.org",
+        "http://example.org/Größe\xa0(cm)",
+        "http://example.org//a/..b/%C3%A4?q=/../c//#/./d//",
+        "https://user@[2001:db8::1]:8080/a",
+        "file:///C:/data",
+    ],
+)
+def test_triple_accepts_valid_iris(iri):
+    assert str(Triple(URIRef(iri), KNOWS, BOB).subject) == iri
 
 
 def test_triple_accepts_non_http_iris():
@@ -200,40 +230,93 @@ def test_invalid_language_tags_are_rejected(tag):
         Literal("a\ud800", datatype=XSD_STRING),
     ],
 )
-def test_text_pyoxigraph_cannot_encode_is_rejected(literal):
+def test_text_that_is_not_unicode_is_rejected(literal):
     # A lone surrogate, e.g. from json.loads('"\\ud800"') on LLM output.
     with pytest.raises(ValueError, match="not a valid literal"):
         Triple(ALICE, NAME, literal)
-
-
-def test_valid_language_tags_are_accepted():
-    Triple(ALICE, NAME, Literal("Alice", lang="de-DE"))
-    Triple(ALICE, NAME, Literal("Alice", lang="zh-Hant-TW"))
 
 
 @pytest.mark.parametrize(
     ("lexical", "datatype", "canonical"),
     [
         ("1.50", "decimal", "1.5"),
-        ("1.0", "decimal", "1"),
-        ("1e1", "float", "10"),
-        ("10", "double", "10"),
-        ("2026-01-01T00:00:00+00:00", "dateTime", "2026-01-01T00:00:00Z"),
-        ("PT60M", "duration", "PT1H"),
+        ("1", "decimal", "1.0"),
+        ("-.0", "decimal", "0.0"),
+        ("-007.50", "decimal", "-7.5"),
+        ("+000", "decimal", "0.0"),
+        ("1e1", "float", "10.0"),
+        ("16777217", "float", "1.6777216E7"),
+        ("1e39", "float", "INF"),
+        ("10", "double", "10.0e0"),
+        ("0.0001", "double", "1.0E-4"),
+        ("12345678.9", "double", "1.23456789E7"),
+        ("-0", "double", "-0.0e0"),
+        ("5e-324", "double", "4.9E-324"),
+        ("7.174648137343064e-43", "double", "7.174648137343064E-43"),
+        ("+INF", "double", "INF"),
+        ("NaN", "double", "NaN"),
+        ("1", "boolean", "true"),
+        ("2026-01-01T00:00:00.500-00:00", "dateTime", "2026-01-01T00:00:00.5+00:00"),
+        ("2026-01-01T00:00:00.000Z", "dateTimeStamp", "2026-01-01T00:00:00Z"),
+        (" 2026-01-01Z", "date", "2026-01-01Z"),
+        ("PT60M", "duration", "PT60M"),
         ("042", "integer", "42"),
+        ("+5", "int", "5"),
+        ("-00", "integer", "0"),
+        ("9223372036854775807", "integer", "9223372036854775807"),
+        ("9" * 30, "nonNegativeInteger", "9" * 30),
         ("abc", "integer", "abc"),
+        ("\xa05", "integer", "\xa05"),
+        ("1,5", "decimal", "1,5"),
+        ("", "double", ""),
     ],
 )
-def test_typed_literals_get_the_canonical_form_of_pyoxigraph(lexical, datatype, canonical):
+def test_typed_literals_get_the_form_fuseki_stores(lexical, datatype, canonical):
     xsd = URIRef("http://www.w3.org/2001/XMLSchema#" + datatype)
-    triple = Triple(ALICE, NAME, Literal(lexical, datatype=xsd))
+    triple = Triple(ALICE, NAME, Literal(lexical, datatype=xsd, normalize=False))
     assert str(triple.object) == canonical
     assert triple.object.datatype == xsd
 
 
-def test_language_tags_get_the_lowercase_form_of_pyoxigraph():
-    triple = Triple(ALICE, NAME, Literal("Alice", lang="en-US"))
-    assert triple.object.language == "en-us"
+@pytest.mark.parametrize("datatype", ["integer", "int", "decimal", "double", "dateTime"])
+def test_long_text_that_is_not_a_number_is_checked_fast(datatype):
+    xsd = URIRef("http://www.w3.org/2001/XMLSchema#" + datatype)
+    text = "0" * 50_000 + "x"
+    start = time.perf_counter()
+    triple = Triple(ALICE, NAME, Literal(text, datatype=xsd, normalize=False))
+    assert time.perf_counter() - start < 1
+    assert str(triple.object) == text
+
+
+@pytest.mark.parametrize(
+    ("lexical", "datatype"),
+    [
+        ("9223372036854775808", "integer"),
+        ("9" * 5000, "integer"),
+        ("9223372036854775807", "long"),
+        ("2026-01-01T00:00:00-00:30", "dateTime"),
+        ("2026-01-01T00:00:00", "dateTimeStamp"),
+    ],
+)
+def test_values_that_fuseki_would_change_are_rejected(lexical, datatype):
+    xsd = URIRef("http://www.w3.org/2001/XMLSchema#" + datatype)
+    with pytest.raises(ValueError, match="not a valid literal"):
+        Triple(ALICE, NAME, Literal(lexical, datatype=xsd))
+
+
+@pytest.mark.parametrize(
+    ("tag", "stored"),
+    [
+        ("EN", "en"),
+        ("en-us", "en-US"),
+        ("ZH-HANT-TW", "zh-Hant-TW"),
+        ("es-419", "es-419"),
+        ("de-de-1996-x-ABC", "de-DE-1996-x-abc"),
+    ],
+)
+def test_language_tags_get_the_form_fuseki_stores(tag, stored):
+    triple = Triple(ALICE, NAME, Literal("Alice", lang=tag))
+    assert triple.object.language == stored
 
 
 @pytest.mark.parametrize(
@@ -245,8 +328,8 @@ def test_language_tags_get_the_lowercase_form_of_pyoxigraph():
     ],
 )
 def test_copies_and_pickles_of_a_triple_are_equal(literal):
-    # rdflib's own pickling drops normalize=False, so "10"^^xsd:double came
-    # back as "10.0" and a copied changeset no longer matched the store.
+    # rdflib's own pickling drops normalize=False, so "10.0e0"^^xsd:double
+    # came back as "10.0" and a copied changeset no longer matched the store.
     triple = Triple(ALICE, NAME, literal)
     for copied in (copy.deepcopy(triple), pickle.loads(pickle.dumps(triple))):
         assert copied == triple
