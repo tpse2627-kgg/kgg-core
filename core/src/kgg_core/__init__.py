@@ -8,6 +8,7 @@ from kgg_core.ldes_reader import LdesReader, graph_from_ldes, read_history
 from kgg_core.model import Changeset, Triple
 from kgg_core.replay import replay
 from kgg_core.store import GraphStore, InMemoryGraphStore
+from kgg_core.validation import Violation, validate
 
 __all__ = [
     "Changeset",
@@ -21,6 +22,7 @@ __all__ = [
     "PageNotFoundError",
     "Triple",
     "TripleNotFoundError",
+    "Violation",
     "changes_of",
     "diff",
     "graph_from_ldes",
@@ -29,6 +31,7 @@ __all__ = [
     "member_triples",
     "read_history",
     "replay",
+    "validate",
 ]
 
 
