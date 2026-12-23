@@ -15,7 +15,7 @@ from datetime import datetime
 
 from kgg_core.model import Changeset, Triple
 
-__all__ = ["ChangesetNotFoundError", "GraphDiff", "Point", "diff"]
+__all__ = ["ChangesetNotFoundError", "GraphDiff", "Point", "diff", "position"]
 
 Point = uuid.UUID | datetime | None
 """A point in the history: a changeset id, a timestamp, or ``None`` for an open end."""
@@ -52,7 +52,9 @@ def diff(history: Sequence[Changeset], start: Point = None, end: Point = None) -
     A changeset id stands for the graph state right after that changeset was
     applied; a timestamp for the state at that time. ``start=None`` means the
     empty graph before the first changeset, ``end=None`` the current state.
-    Ids select by position in *history*, timestamps by changeset timestamp.
+    Both points are turned into positions in *history* first, see
+    :func:`position`, so both states really existed even if timestamps tie or
+    go backwards.
 
     Args:
         history: Applied changesets, oldest first, as ``KnowledgeGraph.history``.
@@ -65,19 +67,15 @@ def diff(history: Sequence[Changeset], start: Point = None, end: Point = None) -
         ValueError: if a timestamp has no timezone, or *start* comes after *end*.
         TypeError: if *start* or *end* is not an id, a datetime or None.
     """
-    positions = {cs.id: index for index, cs in enumerate(history)}
-    start_index = _position(start, positions)
-    end_index = _position(end, positions)
-    _check_order(history, start, end, start_index, end_index)
+    start_index = -1 if start is None else position(history, start)
+    end_index = len(history) - 1 if end is None else position(history, end)
+    later_time = isinstance(start, datetime) and isinstance(end, datetime) and start > end
+    if later_time or start_index > end_index:
+        raise ValueError("start comes after end")
 
     added: set[Triple] = set()
     removed: set[Triple] = set()
-    for index, changeset in enumerate(history):
-        if not (
-            _after(index, changeset, start, start_index)
-            and _up_to(index, changeset, end, end_index)
-        ):
-            continue
+    for changeset in history[start_index + 1 : end_index + 1]:
         # The history holds effective changesets: a removed triple was in the
         # graph and an added one was not, so a remove undoes an earlier add and
         # an add undoes an earlier remove.
@@ -94,56 +92,32 @@ def diff(history: Sequence[Changeset], start: Point = None, end: Point = None) -
     return GraphDiff(added=frozenset(added), removed=frozenset(removed))
 
 
-def _position(point: Point, positions: dict[uuid.UUID, int]) -> int | None:
-    """Return the history index of a changeset id, or None for a timestamp or None."""
-    if point is None:
-        return None
+def position(history: Sequence[Changeset], point: uuid.UUID | datetime) -> int:
+    """Return the position in *history* of the graph state that *point* stands for.
+
+    A changeset id stands for the state right after that changeset. A timestamp
+    stands for the state after the last changeset with ``timestamp <= point``,
+    including all changesets before it, whatever their timestamps. So the state
+    really existed, even if timestamps tie or go backwards (two writers at once,
+    a clock set back, an import with old timestamps). ``-1`` is the empty graph
+    before the first changeset.
+
+    Raises:
+        ChangesetNotFoundError: a :class:`KeyError`, if an id is not in *history*.
+        ValueError: if a timestamp has no timezone.
+        TypeError: if *point* is not an id or a datetime.
+    """
     if isinstance(point, uuid.UUID):
-        if point not in positions:
-            raise ChangesetNotFoundError(f"changeset {point} is not in the history")
-        return positions[point]
+        for index, changeset in enumerate(history):
+            if changeset.id == point:
+                return index
+        raise ChangesetNotFoundError(f"changeset {point} is not in the history")
     if isinstance(point, datetime):
         if point.tzinfo is None or point.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
-        return None
-    raise TypeError(f"expected a changeset id, a datetime or None, got {type(point).__name__}")
-
-
-def _check_order(
-    history: Sequence[Changeset],
-    start: Point,
-    end: Point,
-    start_index: int | None,
-    end_index: int | None,
-) -> None:
-    """Raise ValueError if *start* comes after *end*."""
-    if start_index is not None and end_index is not None:
-        # Two ids: compare positions, since timestamps can tie or go backwards.
-        if start_index > end_index:
-            raise ValueError("start comes after end in the history")
-        return
-    # A timestamp on at least one side: compare times, using the timestamp
-    # of the changeset for an id.
-    start_time = history[start_index].timestamp if start_index is not None else start
-    end_time = history[end_index].timestamp if end_index is not None else end
-    both_times = isinstance(start_time, datetime) and isinstance(end_time, datetime)
-    if both_times and start_time > end_time:
-        raise ValueError("start is later than end")
-
-
-def _after(index: int, changeset: Changeset, start: Point, start_index: int | None) -> bool:
-    """True if *changeset* comes after the *start* state."""
-    if start_index is not None:
-        return index > start_index
-    if isinstance(start, datetime):
-        return changeset.timestamp > start
-    return True
-
-
-def _up_to(index: int, changeset: Changeset, end: Point, end_index: int | None) -> bool:
-    """True if *changeset* belongs to the *end* state."""
-    if end_index is not None:
-        return index <= end_index
-    if isinstance(end, datetime):
-        return changeset.timestamp <= end
-    return True
+        found = -1
+        for index, changeset in enumerate(history):
+            if changeset.timestamp <= point:
+                found = index
+        return found
+    raise TypeError(f"expected a changeset id or a datetime, got {type(point).__name__}")

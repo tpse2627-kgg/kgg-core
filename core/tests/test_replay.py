@@ -7,7 +7,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from rdflib import Literal, URIRef
 
-from kgg_core import Changeset, InMemoryGraphStore, KnowledgeGraph, Triple, replay
+from kgg_core import (
+    Changeset,
+    ChangesetNotFoundError,
+    InMemoryGraphStore,
+    KnowledgeGraph,
+    Triple,
+    diff,
+    replay,
+)
 
 T0 = datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
 T1 = T0 + timedelta(minutes=10)
@@ -92,8 +100,45 @@ def test_replay_out_of_order_timestamps() -> None:
         _changeset_at(T2, removed=[TRIPLE_1], added=[TRIPLE_2]),
         _changeset_at(T1, removed=[TRIPLE_2], added=[TRIPLE_3]),
     ]
+    # The last changeset at or before the time is the third one, so all three
+    # count. TRIPLE_1 and TRIPLE_3 together never existed.
     store = replay(history, T1 + timedelta(minutes=5))
-    assert set(store.triples()) == {TRIPLE_1, TRIPLE_3}
+    assert set(store.triples()) == {TRIPLE_3}
+
+
+def test_replay_with_equal_timestamps() -> None:
+    history = [_changeset_at(T1, added=[TRIPLE_1]), _changeset_at(T1, added=[TRIPLE_3])]
+
+    assert set(replay(history, T1).triples()) == {TRIPLE_1, TRIPLE_3}
+    assert len(replay(history, T0)) == 0
+
+
+def test_replay_at_a_changeset_id() -> None:
+    history = _sample_history()
+
+    assert set(replay(history, history[0].id).triples()) == {TRIPLE_1, TRIPLE_3}
+    assert set(replay(history, history[1].id).triples()) == {TRIPLE_2, TRIPLE_3}
+
+
+def test_replay_at_an_unknown_id_is_not_found() -> None:
+    with pytest.raises(ChangesetNotFoundError, match="not in the history"):
+        replay(_sample_history(), uuid.uuid4())
+
+
+def test_diff_and_replay_agree_for_a_time_and_an_id() -> None:
+    history = [
+        _changeset_at(T0, added=[TRIPLE_1]),
+        _changeset_at(T2, removed=[TRIPLE_1], added=[TRIPLE_2]),
+        _changeset_at(T1, removed=[TRIPLE_2], added=[TRIPLE_3]),
+    ]
+    at_time = T1 + timedelta(minutes=5)
+    at_id = history[2].id
+
+    for at in (at_time, at_id):
+        result = diff(history, end=at)
+        assert result.added == set(replay(history, at).triples())
+        assert result.removed == frozenset()
+    assert set(replay(history, at_time).triples()) == set(replay(history, at_id).triples())
 
 
 def test_replay_works_with_any_graph_store() -> None:

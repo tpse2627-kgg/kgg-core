@@ -11,6 +11,7 @@ See ``docs/decisions/0003-changesets-and-history.md`` for the reasoning.
 from __future__ import annotations
 
 import threading
+import uuid
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -106,8 +107,8 @@ class KnowledgeGraph:
             self._history, page, stream_iri=stream_iri, graph_iri=graph_iri, page_size=page_size
         )
 
-    def replay(self, at: datetime, store: GraphStore | None = None) -> GraphStore:
-        """Rebuild the graph at *at* by replaying this graph's history.
+    def replay(self, at: uuid.UUID | datetime, store: GraphStore | None = None) -> GraphStore:
+        """Rebuild the graph at *at*, a changeset id or a time, by replaying this graph's history.
 
         See :func:`kgg_core.replay.replay` for details and what it raises.
 
