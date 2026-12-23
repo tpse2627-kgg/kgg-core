@@ -120,4 +120,4 @@ def position(history: Sequence[Changeset], point: uuid.UUID | datetime) -> int:
             if changeset.timestamp <= point:
                 found = index
         return found
-    raise TypeError(f"expected a changeset id, a datetime or None, got {type(point).__name__}")
+    raise TypeError(f"expected a changeset id or a datetime, got {type(point).__name__}")
