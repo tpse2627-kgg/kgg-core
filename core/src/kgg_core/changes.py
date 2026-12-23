@@ -17,14 +17,14 @@ from datetime import datetime
 
 from rdflib import Graph, URIRef
 
-from kgg_core.diff import GraphDiff, Point, diff
+from kgg_core.diff import GraphDiff, Point, diff, position
 from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.ldes import ldes_page
 from kgg_core.model import Changeset, Triple
 from kgg_core.replay import replay
 from kgg_core.store import GraphStore, as_triples
 
-__all__ = ["KnowledgeGraph", "TripleNotFoundError"]
+__all__ = ["KnowledgeGraph", "RevertConflictError", "TripleNotFoundError"]
 
 
 class TripleNotFoundError(KeyError):
@@ -34,11 +34,25 @@ class TripleNotFoundError(KeyError):
         return str(self.args[0])
 
 
+class RevertConflictError(ValueError):
+    """A changeset cannot be reverted, because later changes touched its triples.
+
+    Attributes:
+        triples: The triples that block the revert: added by the changeset but
+            gone since, or removed by it but back since.
+    """
+
+    def __init__(self, message: str, triples: Iterable[Triple]) -> None:
+        super().__init__(message)
+        self.triples = frozenset(triples)
+
+
 class KnowledgeGraph:
     """A graph store plus the ordered history of changesets applied to it.
 
-    All writes go through :meth:`apply` (or :meth:`add`, :meth:`update` and
-    :meth:`delete`, which build the changeset for you). Each of them returns
+    All writes go through :meth:`apply` (or :meth:`add`, :meth:`update`,
+    :meth:`delete`, :meth:`revert` and :meth:`rollback`, which build the
+    changeset for you). Each of them returns
     the *effective* changeset: only the triples that really changed, with the
     id, author, timestamp and source of the write. Effective changesets that
     are empty change nothing and are not added to the history, but their id is
@@ -172,4 +186,67 @@ class KnowledgeGraph:
                 return self.apply(Changeset.create(author=author, source=source))
             return self.apply(
                 Changeset.create(removed=[old], added=[new], author=author, source=source)
+            )
+
+    def revert(
+        self, changeset_id: uuid.UUID, *, author: str, source: str | None = None
+    ) -> Changeset:
+        """Undo one changeset with a new changeset that does the opposite.
+
+        The new changeset removes what the old one added and adds back what it
+        removed. The old changeset stays in the history.
+
+        A revert is all or nothing: if a later change removed a triple the
+        changeset added, or added back a triple it removed, nothing changes.
+
+        Raises:
+            TypeError: if *changeset_id* is not a UUID.
+            ChangesetNotFoundError: a :class:`KeyError`, if no changeset in the
+                history has this id.
+            RevertConflictError: a :class:`ValueError`, if later changes touched
+                the changeset's triples; it names them.
+        """
+        if not isinstance(changeset_id, uuid.UUID):
+            raise TypeError(f"changeset_id must be a UUID, got {type(changeset_id).__name__}")
+        with self._lock:
+            original = self._history[position(self._history, changeset_id)]
+            gone = {t for t in original.added if t not in self.store}
+            back = {t for t in original.removed if t in self.store}
+            if gone or back:
+                listed = ", ".join(sorted(t.n3() for t in gone | back))
+                raise RevertConflictError(
+                    f"cannot revert changeset {changeset_id}, later changes touched: {listed}",
+                    gone | back,
+                )
+            return self.apply(
+                Changeset.create(
+                    added=original.removed, removed=original.added, author=author, source=source
+                )
+            )
+
+    def rollback(
+        self, to: uuid.UUID | datetime, *, author: str, source: str | None = None
+    ) -> Changeset:
+        """Bring the graph back to its state at *to* with one new changeset.
+
+        *to* is a changeset id or a timezone-aware datetime and means the same
+        as in :meth:`replay`. The new changeset undoes everything that changed
+        after *to*; the changesets after *to* stay in the history. If nothing
+        changed since, nothing is recorded.
+
+        Raises:
+            TypeError: if *to* is neither a UUID nor a datetime.
+            ValueError: if *to* is a datetime without a timezone.
+            ChangesetNotFoundError: a :class:`KeyError`, if no changeset in the
+                history has this id.
+        """
+        # diff() also takes None, for the empty graph; a rollback needs a real point.
+        if not isinstance(to, (uuid.UUID, datetime)):
+            raise TypeError(f"to must be a changeset id or a datetime, got {type(to).__name__}")
+        with self._lock:
+            since = diff(self._history, start=to)
+            return self.apply(
+                Changeset.create(
+                    added=since.removed, removed=since.added, author=author, source=source
+                )
             )
