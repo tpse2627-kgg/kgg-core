@@ -51,7 +51,8 @@ class KnowledgeGraph:
     """A graph store plus the ordered history of changesets applied to it.
 
     All writes go through :meth:`apply` (or :meth:`add`, :meth:`update`,
-    :meth:`delete` and :meth:`revert`, which build the changeset for you). Each of them returns
+    :meth:`delete`, :meth:`revert` and :meth:`rollback`, which build the
+    changeset for you). Each of them returns
     the *effective* changeset: only the triples that really changed, with the
     id, author, timestamp and source of the write. Effective changesets that
     are empty change nothing and are not added to the history, but their id is
@@ -220,5 +221,32 @@ class KnowledgeGraph:
             return self.apply(
                 Changeset.create(
                     added=original.removed, removed=original.added, author=author, source=source
+                )
+            )
+
+    def rollback(
+        self, to: uuid.UUID | datetime, *, author: str, source: str | None = None
+    ) -> Changeset:
+        """Bring the graph back to its state at *to* with one new changeset.
+
+        *to* is a changeset id or a timezone-aware datetime and means the same
+        as in :meth:`replay`. The new changeset undoes everything that changed
+        after *to*; the changesets after *to* stay in the history. If nothing
+        changed since, nothing is recorded.
+
+        Raises:
+            TypeError: if *to* is neither a UUID nor a datetime.
+            ValueError: if *to* is a datetime without a timezone.
+            ChangesetNotFoundError: a :class:`KeyError`, if no changeset in the
+                history has this id.
+        """
+        # diff() also takes None, for the empty graph; a rollback needs a real point.
+        if not isinstance(to, (uuid.UUID, datetime)):
+            raise TypeError(f"to must be a changeset id or a datetime, got {type(to).__name__}")
+        with self._lock:
+            since = diff(self._history, start=to)
+            return self.apply(
+                Changeset.create(
+                    added=since.removed, removed=since.added, author=author, source=source
                 )
             )
