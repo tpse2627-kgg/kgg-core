@@ -176,6 +176,11 @@ def test_timestamps_going_backwards_give_a_state_that_existed():
     assert result.removed == frozenset()
 
 
+def test_start_with_timestamps_going_backwards_follows_the_same_rule():
+    # The last changeset at or before 10:07 is the third and last one.
+    assert diff(backwards_history(), start=T0 + timedelta(minutes=7)).is_empty
+
+
 def test_equal_timestamps_count_together():
     history = [changeset_at(5, added=[ALICE_NAME]), changeset_at(5, added=[ALICE_KNOWS_BOB])]
 
@@ -189,5 +194,5 @@ def test_timestamp_without_timezone_is_rejected():
 
 
 def test_point_of_another_type_is_rejected():
-    with pytest.raises(TypeError, match="changeset id, a datetime or None"):
+    with pytest.raises(TypeError, match="changeset id or a datetime"):
         diff([], start=str(uuid.uuid4()))
