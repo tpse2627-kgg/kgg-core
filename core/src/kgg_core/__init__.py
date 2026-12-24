@@ -1,6 +1,6 @@
 """Python core of the Knowledge Graph Generator, plain logic without Django."""
 
-from kgg_core.changes import KnowledgeGraph, TripleNotFoundError
+from kgg_core.changes import ChangesetExistsError, KnowledgeGraph, TripleNotFoundError
 from kgg_core.diff import ChangesetNotFoundError, GraphDiff, diff
 from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.ldes import PageNotFoundError, ldes_page, member_triples
@@ -12,6 +12,7 @@ from kgg_core.validation import Violation, validate
 
 __all__ = [
     "Changeset",
+    "ChangesetExistsError",
     "ChangesetNotFoundError",
     "GraphDiff",
     "GraphStore",
