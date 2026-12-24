@@ -212,10 +212,14 @@ class Changeset:
         removed: Iterable[Triple] = (),
         author: str,
         source: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> Changeset:
-        """Make a new changeset with a fresh id and the current time as timestamp."""
+        """Make a new changeset with the current time as timestamp.
+
+        It gets *id* if given, for a write a client may repeat, else a fresh one.
+        """
         return cls(
-            id=uuid.uuid4(),
+            id=uuid.uuid4() if id is None else id,
             added=added,
             removed=removed,
             author=author,
