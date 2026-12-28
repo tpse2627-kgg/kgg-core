@@ -1,15 +1,19 @@
 import uuid
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from kgg_core import (
+    Changeset,
     ChangesetNotFoundError,
     InMemoryGraphStore,
     KnowledgeGraph,
     RevertConflictError,
 )
 from kgg_core.testing import ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, ALICE_NAME, BOB_KNOWS_CAROL
+
+T0 = datetime(2026, 12, 6, 20, tzinfo=UTC)
 
 
 def make_graph(*triples):
@@ -122,11 +126,21 @@ def test_revert_needs_a_changeset_id():
 
 
 def three_changes():
+    # Fixed timestamps a minute apart: two quick writes can get the same time
+    # from the clock, and then a rollback to the time of one includes the next.
     graph = make_graph()
-    first = graph.add([ALICE_KNOWS_BOB], author="alice")
-    second = graph.update(ALICE_KNOWS_BOB, ALICE_KNOWS_CAROL, author="alice")
-    third = graph.add([ALICE_NAME, BOB_KNOWS_CAROL], author="alice")
-    return graph, first, second, third
+    changes = [
+        {"added": [ALICE_KNOWS_BOB]},
+        {"removed": [ALICE_KNOWS_BOB], "added": [ALICE_KNOWS_CAROL]},
+        {"added": [ALICE_NAME, BOB_KNOWS_CAROL]},
+    ]
+    written = [
+        graph.apply(
+            replace(Changeset.create(author="alice", **change), timestamp=T0 + timedelta(minutes=n))
+        )
+        for n, change in enumerate(changes)
+    ]
+    return graph, *written
 
 
 def test_rollback_to_a_changeset_brings_back_its_state():
@@ -149,12 +163,15 @@ def test_rollback_keeps_the_history_and_adds_one_changeset():
 
 
 def test_rollback_gives_the_same_graph_as_replay():
-    graph, first, second, _ = three_changes()
-    at_time = second.timestamp
-
-    for point in (first.id, second.id, at_time):
+    # A fresh graph for every point, so no rollback starts where an earlier one ended.
+    for name in ("first", "second", "time"):
+        graph, first, second, _ = three_changes()
+        point = {"first": first.id, "second": second.id, "time": second.timestamp}[name]
         expected = set(graph.replay(point).triples())
-        graph.rollback(point, author="alice")
+
+        cs = graph.rollback(point, author="alice")
+
+        assert not cs.is_empty
         assert set(graph.store.triples()) == expected
 
 
