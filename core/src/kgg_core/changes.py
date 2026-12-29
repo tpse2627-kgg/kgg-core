@@ -24,7 +24,7 @@ from kgg_core.model import Changeset, Triple
 from kgg_core.replay import replay
 from kgg_core.store import GraphStore, as_triples
 
-__all__ = ["KnowledgeGraph", "TripleNotFoundError"]
+__all__ = ["ChangesetExistsError", "KnowledgeGraph", "TripleNotFoundError"]
 
 
 class TripleNotFoundError(KeyError):
@@ -32,6 +32,22 @@ class TripleNotFoundError(KeyError):
 
     def __str__(self) -> str:
         return str(self.args[0])
+
+
+class ChangesetExistsError(ValueError):
+    """A changeset with this id was applied before. Nothing was changed.
+
+    A :class:`ValueError`, so code that catches that keeps working.
+
+    Attributes:
+        changeset: The effective changeset stored under this id, possibly
+            empty. It only has the triples that really changed back then, so
+            a repeat with other content still gets this one.
+    """
+
+    def __init__(self, changeset: Changeset) -> None:
+        super().__init__(f"changeset {changeset.id} is already in the history")
+        self.changeset = changeset
 
 
 class KnowledgeGraph:
@@ -42,7 +58,9 @@ class KnowledgeGraph:
     the *effective* changeset: only the triples that really changed, with the
     id, author, timestamp and source of the write. Effective changesets that
     are empty change nothing and are not added to the history, but their id is
-    remembered: a changeset id can be applied only once.
+    remembered: a changeset id can be applied only once. Applying a known id
+    again raises :class:`ChangesetExistsError` with the stored changeset, so a
+    client can safely repeat a write whose answer it lost.
 
     Write only through this class, not through ``store.add``/``store.remove``,
     or the history misses those changes.
@@ -68,8 +86,10 @@ class KnowledgeGraph:
         # shortcut: the whole history stays in RAM and grows with every write,
         # page it from storage when graphs get large.
         self._history = [cs for cs in stored if not cs.is_empty]
-        self._ids = {cs.id for cs in stored}
-        if len(self._ids) != len(stored):
+        # Every stored changeset by id, empty ones included, so a repeat can get
+        # back what was stored, even after a restart.
+        self._by_id = {cs.id: cs for cs in stored}
+        if len(self._by_id) != len(stored):
             raise ValueError("history contains the same changeset id twice")
         # Reentrant, because add(), delete() and update() hold it while they call
         # apply(). They also create the changeset under it, so timestamps do not run
@@ -123,53 +143,87 @@ class KnowledgeGraph:
         """Apply *changeset*, record it unless nothing changed, and return what changed.
 
         Raises:
-            ValueError: if a changeset with the same id was applied before,
-                even one that changed nothing. The store is not touched.
+            ChangesetExistsError: a :class:`ValueError`, if a changeset with the
+                same id was applied before, even one that changed nothing. The
+                store is not touched.
         """
         with self._lock:
-            if changeset.id in self._ids:
-                raise ValueError(f"changeset {changeset.id} is already in the history")
+            self._check_new(changeset.id)
             # If the store fails, nothing is remembered here either. A store on disk
             # writes the changeset to its history in the same transaction.
             effective = self.store.apply(changeset)
-            self._ids.add(effective.id)
+            self._by_id[effective.id] = effective
             if not effective.is_empty:
                 self._history.append(effective)
             return effective
 
+    def _check_new(self, id: uuid.UUID) -> None:
+        """Raise :class:`ChangesetExistsError` if *id* was applied before."""
+        if id in self._by_id:
+            raise ChangesetExistsError(self._by_id[id])
+
     def add(
-        self, triples: Iterable[Triple], *, author: str, source: str | None = None
+        self,
+        triples: Iterable[Triple],
+        *,
+        author: str,
+        source: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> Changeset:
-        """Add *triples* as one changeset. Triples already in the graph drop out."""
+        """Add *triples* as one changeset. Triples already in the graph drop out.
+
+        Pass *id* to make the write safe to repeat, see :meth:`apply`.
+        """
         with self._lock:
-            return self.apply(Changeset.create(added=triples, author=author, source=source))
+            return self.apply(Changeset.create(added=triples, author=author, source=source, id=id))
 
     def delete(
-        self, triples: Iterable[Triple], *, author: str, source: str | None = None
+        self,
+        triples: Iterable[Triple],
+        *,
+        author: str,
+        source: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> Changeset:
-        """Delete *triples* as one changeset. Triples not in the graph drop out."""
+        """Delete *triples* as one changeset. Triples not in the graph drop out.
+
+        Pass *id* to make the write safe to repeat, see :meth:`apply`.
+        """
         with self._lock:
-            return self.apply(Changeset.create(removed=triples, author=author, source=source))
+            return self.apply(
+                Changeset.create(removed=triples, author=author, source=source, id=id)
+            )
 
     def update(
-        self, old: Triple, new: Triple, *, author: str, source: str | None = None
+        self,
+        old: Triple,
+        new: Triple,
+        *,
+        author: str,
+        source: str | None = None,
+        id: uuid.UUID | None = None,
     ) -> Changeset:
         """Replace *old* with *new* as one changeset.
 
         Updating a triple to itself changes nothing. If *new* is already in the
-        graph, only *old* is removed.
+        graph, only *old* is removed. Pass *id* to make the write safe to
+        repeat, see :meth:`apply`.
 
         Raises:
             TypeError: if *old* or *new* is not a :class:`Triple`.
             TripleNotFoundError: a :class:`KeyError`, if *old* is not in the
                 graph, so an update never turns into a plain add.
+            ChangesetExistsError: if *id* was applied before. This is checked
+                first, because a repeated update finds *old* already gone.
         """
         as_triples([old, new])
         with self._lock:
+            if id is not None:
+                self._check_new(id)
             if old not in self.store:
                 raise TripleNotFoundError(f"triple to update is not in the graph: {old.n3()}")
             if old == new:
-                return self.apply(Changeset.create(author=author, source=source))
+                return self.apply(Changeset.create(author=author, source=source, id=id))
             return self.apply(
-                Changeset.create(removed=[old], added=[new], author=author, source=source)
+                Changeset.create(removed=[old], added=[new], author=author, source=source, id=id)
             )
