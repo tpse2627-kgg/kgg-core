@@ -1,0 +1,81 @@
+@prefix bibtex: <http://purl.org/net/nknouf/ns/bibtex#> .
+@prefix dblp: <https://dblp.org/rdf/schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://dblp.org/rec/journals/cacm/Codd70> a dblp:Article,
+        dblp:Publication ;
+    rdfs:label "E. F. Codd: A Relational Model of Data for Large Shared Data Banks. (1970)" ;
+    owl:sameAs <http://dx.doi.org/10.1145/362384.362685>,
+        <http://www.wikidata.org/entity/Q32061744>,
+        <https://doi.org/10.1145/362384.362685> ;
+    dblp:authoredBy <https://dblp.org/pid/c/EFCodd> ;
+    dblp:bibtexType bibtex:Article ;
+    dblp:createdBy <https://dblp.org/pid/c/EFCodd> ;
+    dblp:documentPage <https://doi.org/10.1145/362384.362685> ;
+    dblp:doi <https://doi.org/10.1145/362384.362685> ;
+    dblp:listedOnTocPage <https://dblp.org/db/journals/cacm/cacm13> ;
+    dblp:numberOfCreators 1 ;
+    dblp:omid <https://w3id.org/oc/meta/br/061203479864> ;
+    dblp:pagination "377-387" ;
+    dblp:primaryDocumentPage <https://doi.org/10.1145/362384.362685> ;
+    dblp:publishedIn "Commun. ACM" ;
+    dblp:publishedInJournal "Commun. ACM" ;
+    dblp:publishedInJournalVolume "13" ;
+    dblp:publishedInJournalVolumeIssue "6" ;
+    dblp:publishedInStream <https://dblp.org/streams/journals/cacm> ;
+    dblp:title "A Relational Model of Data for Large Shared Data Banks." ;
+    dblp:wikidata <http://www.wikidata.org/entity/Q32061744> ;
+    dblp:yearOfPublication "1970"^^xsd:gYear .
+
+<https://dblp.org/rec/journals/cacm/Dijkstra68a> a dblp:Article,
+        dblp:Publication ;
+    rdfs:label "Edsger W. Dijkstra: Letters to the editor: go to statement considered harmful. (1968)" ;
+    owl:sameAs <http://dx.doi.org/10.1145/362929.362947>,
+        <http://www.wikidata.org/entity/Q28315661>,
+        <https://doi.org/10.1145/362929.362947> ;
+    dblp:authoredBy <https://dblp.org/pid/d/WEDijkstra> ;
+    dblp:bibtexType bibtex:Article ;
+    dblp:createdBy <https://dblp.org/pid/d/WEDijkstra> ;
+    dblp:documentPage <https://doi.org/10.1145/362929.362947> ;
+    dblp:doi <https://doi.org/10.1145/362929.362947> ;
+    dblp:listedOnTocPage <https://dblp.org/db/journals/cacm/cacm11> ;
+    dblp:numberOfCreators 1 ;
+    dblp:omid <https://w3id.org/oc/meta/br/06703884174> ;
+    dblp:pagination "147-148" ;
+    dblp:primaryDocumentPage <https://doi.org/10.1145/362929.362947> ;
+    dblp:publishedIn "Commun. ACM" ;
+    dblp:publishedInJournal "Commun. ACM" ;
+    dblp:publishedInJournalVolume "11" ;
+    dblp:publishedInJournalVolumeIssue "3" ;
+    dblp:publishedInStream <https://dblp.org/streams/journals/cacm> ;
+    dblp:title "Letters to the editor: go to statement considered harmful." ;
+    dblp:wikidata <http://www.wikidata.org/entity/Q28315661> ;
+    dblp:yearOfPublication "1968"^^xsd:gYear .
+
+<https://dblp.org/rec/journals/cacm/Knuth74> a dblp:Article,
+        dblp:Publication ;
+    rdfs:label "Donald E. Knuth: Computer Programming as an Art. (1974)" ;
+    owl:sameAs <http://dx.doi.org/10.1145/361604.361612>,
+        <http://www.wikidata.org/entity/Q55899739>,
+        <https://doi.org/10.1145/361604.361612> ;
+    dblp:authoredBy <https://dblp.org/pid/k/DonaldEKnuth> ;
+    dblp:bibtexType bibtex:Article ;
+    dblp:createdBy <https://dblp.org/pid/k/DonaldEKnuth> ;
+    dblp:documentPage <https://doi.org/10.1145/361604.361612> ;
+    dblp:doi <https://doi.org/10.1145/361604.361612> ;
+    dblp:listedOnTocPage <https://dblp.org/db/journals/cacm/cacm17> ;
+    dblp:numberOfCreators 1 ;
+    dblp:omid <https://w3id.org/oc/meta/br/061103495169> ;
+    dblp:pagination "667-673" ;
+    dblp:primaryDocumentPage <https://doi.org/10.1145/361604.361612> ;
+    dblp:publishedIn "Commun. ACM" ;
+    dblp:publishedInJournal "Commun. ACM" ;
+    dblp:publishedInJournalVolume "17" ;
+    dblp:publishedInJournalVolumeIssue "12" ;
+    dblp:publishedInStream <https://dblp.org/streams/journals/cacm> ;
+    dblp:title "Computer Programming as an Art." ;
+    dblp:wikidata <http://www.wikidata.org/entity/Q55899739> ;
+    dblp:yearOfPublication "1974"^^xsd:gYear .
+

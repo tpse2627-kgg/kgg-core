@@ -1,0 +1,21 @@
+@prefix dblp: <https://dblp.org/rdf/schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# An article has one title and one year, and the year is an xsd:gYear.
+<urn:kgg:shapes:dblp:Article>
+    a sh:NodeShape ;
+    sh:targetClass dblp:Article ;
+    sh:property [
+        sh:path dblp:title ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+    ] , [
+        sh:path dblp:yearOfPublication ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:gYear ;
+        # pySHACL accepts "abc"^^xsd:gYear, so the text is checked as well.
+        # Stricter than xsd:gYear: no time zone, no negative or longer years.
+        sh:pattern "^[0-9]{4}$" ;
+    ] .
