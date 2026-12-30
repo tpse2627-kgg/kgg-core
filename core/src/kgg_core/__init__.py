@@ -1,6 +1,11 @@
 """Python core of the Knowledge Graph Generator, plain logic without Django."""
 
-from kgg_core.changes import ChangesetExistsError, KnowledgeGraph, TripleNotFoundError
+from kgg_core.changes import (
+    ChangesetExistsError,
+    KnowledgeGraph,
+    RevertConflictError,
+    TripleNotFoundError,
+)
 from kgg_core.diff import ChangesetNotFoundError, GraphDiff, diff
 from kgg_core.history import HistoryEntry, changes_of
 from kgg_core.ldes import PageNotFoundError, ldes_page, member_triples
@@ -21,6 +26,7 @@ __all__ = [
     "KnowledgeGraph",
     "LdesReader",
     "PageNotFoundError",
+    "RevertConflictError",
     "Triple",
     "TripleNotFoundError",
     "Violation",
