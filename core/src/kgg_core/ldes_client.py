@@ -12,14 +12,24 @@ import time
 from collections.abc import Iterator
 from http.client import HTTPException
 from itertools import islice
+from urllib.error import HTTPError
 from urllib.parse import urljoin
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, build_opener
 
 from kgg_core.ldes_reader import LdesReader
 from kgg_core.model import Changeset
 
 SECONDS_BETWEEN_REQUESTS = 1
 MAX_LINES = 10
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    # A redirect could lead past the address check in open_stream, so it becomes an error.
+    def redirect_request(self, *args):
+        return None
+
+
+_open = build_opener(_NoRedirect).open
 
 
 def open_stream(stream: str) -> LdesReader:
@@ -48,7 +58,7 @@ def new_lines(reader: LdesReader, stream: str, *, first: bool = False) -> Iterat
 
 
 def _load(address: str) -> bytes:
-    with urlopen(address, timeout=30) as response:
+    with _open(address, timeout=30) as response:
         return response.read()
 
 
@@ -83,6 +93,8 @@ def main() -> None:
                 print(line, flush=True)
             first, problem = False, None
         except (OSError, HTTPException) as error:  # e.g. the server restarts
+            if isinstance(error, HTTPError) and error.code < 500:  # e.g. a wrong address
+                sys.exit(f"cannot follow the stream: {error}")
             if str(error) != problem:
                 problem = str(error)
                 print(f"cannot load the stream, trying again: {problem}", flush=True)
